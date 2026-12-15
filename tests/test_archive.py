@@ -86,7 +86,7 @@ def test_trimmed_copies_point_at_the_longer_video(conn):
 def test_reingest_keeps_a_confirmed_show_and_marks_missing_clips_removed(conn):
     archive.ingest(conn, [clip("a", "2025-10-15T21:00:00-04:00"), clip("b", "2025-10-15T21:30:00-04:00")])
     (show,) = shows(conn)
-    archive.confirm(conn, show["id"], artists=["Frost Children"], venue="Union Transfer", rating=5)
+    archive.confirm(conn, show["id"], artists=["Velvet Static"], venue="Union Transfer", rating=5)
     # Next export: an earlier clip was added (new first member) and "b" was removed from the album.
     result = archive.ingest(conn, [clip("z", "2025-10-15T20:30:00-04:00"), clip("a", "2025-10-15T21:00:00-04:00")])
     assert result["removed"] == 1 and result["new_shows"] == 0
@@ -119,11 +119,11 @@ def test_candidates_group_by_venue_rank_apple_place_first_and_drop_far_cities(co
     archive.ingest(conn, [clip("a", "2025-10-15T21:00:00-04:00")])
     (show,) = shows(conn)
     conn.execute("INSERT INTO artist_identities (key, name, tier, origin, seen_live, created_at) "
-                 "VALUES ('frostchildren', 'Frost Children', 'core', 'manual', 0, 'x')")
+                 "VALUES ('velvetstatic', 'Velvet Static', 'core', 'manual', 0, 'x')")
     responses.get(f"{sf.BASE}/search/setlists", json={"total": 4, "setlist": [
         setlist("1", "Other Band", "The Fillmore Philadelphia", PHILLY_CITY, songs=["x"] * 18),
         setlist("2", "Opener Kid", "Union Transfer", PHILLY_CITY, songs=["o1", "o2"]),
-        setlist("3", "Frost Children", "Union Transfer", PHILLY_CITY, songs=["s1", "s2", "s3"],
+        setlist("3", "Velvet Static", "Union Transfer", PHILLY_CITY, songs=["s1", "s2", "s3"],
                 tour="Sister Tour", tape=["Intro Tape"]),
         setlist("4", "Far Away", "Somewhere", NYC_CITY, songs=["y"]),
     ]})
@@ -135,7 +135,7 @@ def test_candidates_group_by_venue_rank_apple_place_first_and_drop_far_cities(co
     assert show["status"] == "suggested"
     assert [c["venue"] for c in cands] == ["Union Transfer", "The Fillmore Philadelphia"]  # NYC dropped
     top = cands[0]
-    assert [a["artist"] for a in top["acts"]] == ["Frost Children", "Opener Kid"]  # most songs first
+    assert [a["artist"] for a in top["acts"]] == ["Velvet Static", "Opener Kid"]  # most songs first
     assert top["acts"][0]["songs"] == ["s1", "s2", "s3"] and top["acts"][0]["tour"] == "Sister Tour"
     assert any("Apple places" in w for w in top["why"]) and any("watchlist" in w for w in top["why"])
 
@@ -165,7 +165,7 @@ def _suggested_show(conn):
     (show,) = shows(conn)
     cands = [{"venue": "Union Transfer", "venue_id": "v1", "city": "Philadelphia", "score": 3, "why": [], "acts": [
         {"artist": "Opener Kid", "mbid": "m2", "setlist_id": "2", "url": "u2", "tour": None, "songs": ["o"] * 9},
-        {"artist": "Frost Children", "mbid": "m1", "setlist_id": "1", "url": "u1", "tour": "T", "songs": ["s"] * 8},
+        {"artist": "Velvet Static", "mbid": "m1", "setlist_id": "1", "url": "u1", "tour": "T", "songs": ["s"] * 8},
     ]}]
     conn.execute("UPDATE shows SET candidates=?, status='suggested' WHERE id=?", (json.dumps(cands), show["id"]))
     return show["id"]
@@ -174,10 +174,10 @@ def _suggested_show(conn):
 def test_confirm_with_headliner_override_and_time_splits(conn):
     sid = _suggested_show(conn)
     conn.execute("INSERT INTO artist_identities (key, name, tier, origin, seen_live, created_at) "
-                 "VALUES ('frostchildren', 'Frost Children', 'core', 'manual', 0, 'x')")
-    result = archive.confirm(conn, sid, headliner="frost children",
-                             splits={"Opener Kid": "20:00", "Frost Children": "21:15"}, rating=4, notes="insane")
-    assert result["acts"] == ["Frost Children", "Opener Kid"] and result["venue"] == "Union Transfer"
+                 "VALUES ('velvetstatic', 'Velvet Static', 'core', 'manual', 0, 'x')")
+    result = archive.confirm(conn, sid, headliner="velvet static",
+                             splits={"Opener Kid": "20:00", "Velvet Static": "21:15"}, rating=4, notes="insane")
+    assert result["acts"] == ["Velvet Static", "Opener Kid"] and result["venue"] == "Union Transfer"
     assert result["assigned"] == 4 and result["seen_live_marked"] == 1
     pos = {r["uuid"]: r["act_position"] for r in conn.execute("SELECT uuid, act_position FROM media")}
     assert pos == {"open1": 1, "open2": 1, "head1": 0, "enc": 0}  # the 12:05 AM encore is after 21:15
@@ -190,13 +190,13 @@ def test_confirm_with_headliner_override_and_time_splits(conn):
 def test_multi_act_show_without_splits_leaves_clips_unassigned(conn):
     sid = _suggested_show(conn)
     result = archive.confirm(conn, sid)
-    assert result["acts"] == ["Opener Kid", "Frost Children"] and result["unassigned"] == 4
+    assert result["acts"] == ["Opener Kid", "Velvet Static"] and result["unassigned"] == 4
 
 
 def test_confirm_by_hand_and_bad_input(conn):
     sid = _suggested_show(conn)
-    result = archive.confirm(conn, sid, artists=["Tiffany Day"], venue="PhilaMOCA")
-    assert result == {"acts": ["Tiffany Day"], "venue": "PhilaMOCA", "assigned": 4, "unassigned": 0,
+    result = archive.confirm(conn, sid, artists=["Moth Parade"], venue="PhilaMOCA")
+    assert result == {"acts": ["Moth Parade"], "venue": "PhilaMOCA", "assigned": 4, "unassigned": 0,
                       "seen_live_marked": 0}
     with pytest.raises(ValueError):
         archive.confirm(conn, sid, pick=5)
@@ -223,3 +223,37 @@ def test_skip_marks_not_a_show(conn):
     # Regrouping keeps the skip: the show isn't confirmed, but it still has its clips.
     archive.group(conn)
     assert shows(conn)[0]["status"] == "not_a_show"
+
+
+# --- same-night merging (real data: a festival day split into 8 by GPS drift) -----------------------------------
+
+FEST_GROUNDS = (40.7466, -73.8442)
+DRIFT = (40.6950, -73.9900)           # ~8 mi off: the phone's location wandered (or the walk to the train)
+
+
+def test_a_few_drifted_clips_dont_split_a_festival_day(conn):
+    items = [clip("a", "2026-06-07T13:00:00-04:00", where=DRIFT, city="New York"),
+             clip("b", "2026-06-07T13:20:00-04:00", where=FEST_GROUNDS, city="New York"),
+             clip("c", "2026-06-07T13:45:00-04:00", where=DRIFT, city="New York")]
+    items += [clip(f"m{i}", f"2026-06-07T{14 + i // 4}:{(i % 4) * 15:02d}:00-04:00", where=FEST_GROUNDS,
+                   city="New York") for i in range(12)]
+    items.append(clip("z", "2026-06-07T17:30:00-04:00", where=DRIFT, city="New York"))  # the walk out
+    result = archive.ingest(conn, items)
+    assert result["shows"] == 1
+    (show,) = shows(conn)
+    assert abs(show["lat"] - FEST_GROUNDS[0]) < 0.01  # median: the drift doesn't move the show
+
+
+def test_two_big_shows_the_same_night_a_few_miles_apart_stay_apart(conn):
+    items = [clip(f"a{i}", f"2025-10-15T19:{i * 5:02d}:00-04:00") for i in range(8)]                 # Union Transfer
+    items += [clip(f"b{i}", f"2025-10-15T21:{i * 5:02d}:00-04:00", where=(39.9200, -75.1700)) for i in range(8)]  # ~3 mi
+    archive.ingest(conn, items)
+    assert len(shows(conn)) == 2
+
+
+def test_tiny_shows_are_listed_last(conn, capsys):
+    archive.ingest(conn, [clip(f"a{i}", f"2025-10-15T21:0{i}:00-04:00") for i in range(5)]
+                   + [clip("lone", "2025-11-02T13:00:00-04:00", where=None)])
+    archive.print_review(conn)
+    out = capsys.readouterr().out
+    assert out.index("Probably not shows") < out.index("2025-11-02") and out.index("2025-10-15") < out.index("Probably")

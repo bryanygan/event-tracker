@@ -15,9 +15,16 @@ from data (setlist.fm or the user), only the user confirms, nothing posts by its
 
 ## Step 1 (built 2026-12-15, branch `feature/concert-archive`)
 
+First real export (2026-12-15): 4,082 items (2,066 videos, 17.4 h of video, ~190 GB of originals, 96% only in
+iCloud), 96% located. 60 shows after the same-night merge (54 real nights + 6 tiny). The user's list lines up:
+all 5 festivals anchor on their dates, 28 nights get exactly one list night, the rest one of two.
+The album's name in Photos has a trailing space; the export script matches album names loosely for that.
+
 | Piece | Notes |
 |---|---|
 | Grouping | A new show starts when the night changes (clips before 6 AM count as the night before), the gap passes 3 h, or a located clip is 1.5 mi from the show's clips. Settings `ARCHIVE_*` in config.py. |
+| Same-night merge | Real data: a festival day split into 8 because a few clips sat ~8 mi off (GPS drift, the walk out). Neighbouring clusters on one night rejoin when within 3 h and either the smaller has ≤ 5 clips and is within 10 mi, or both are within 1.5 mi. Cluster positions are medians, not means. Shows with ≤ 2 items are listed last as "probably not shows". |
+| Your own list | `tracker/archive_list.py`. `data/archive/artistlist.txt` (git-ignored, real history): acts oldest first, a blank line ends a night, headliner last, a festival's name before its days; a heading *inside* a night ("Afterparty:") is the same night. `festivals.txt` gives each festival's days. Festivals are anchored together in list order (footage spanning 4–11 h a day, in the festival's year, scored against mismatched counts between festivals); the nights between pair up in order. Shown in `review`/`show`, +5 to setlist.fm candidates with a listed act, `confirm ID --from-list [N]`. |
 | Regrouping | Every ingest regroups everything. A group keeps the show id most of its clips had (a confirmed show wins), so confirmations, ratings and notes survive. Empty unconfirmed shows are deleted; an empty confirmed one is kept and logged. |
 | Trimmed copies | A shorter video starting within 2 s of a longer one gets `duplicate_of` = the longer one. |
 | setlist.fm | `SetlistFmClient.setlists_on(date, city)`, then filtered by distance (25 mi: setlist.fm only has *city* coordinates), grouped by venue, ranked by Apple's place name and watchlist artists. Acts ordered by songs logged (headliner usually played the most). |

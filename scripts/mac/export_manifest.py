@@ -8,7 +8,7 @@ One-time setup (Terminal):
     ~/osxphotos-venv/bin/pip install osxphotos
 
 Each export:
-    ~/osxphotos-venv/bin/python export_manifest.py --album "Concerts" --out concerts_manifest.json
+    ~/osxphotos-venv/bin/python export_manifest.py --album allconcerts --out concerts_manifest.json
 
 The first run may ask for Full Disk Access for Terminal (System Settings > Privacy & Security), because the
 Photos library is protected. Copy the JSON to the PC's event-tracker/data/archive/ folder, then run
@@ -80,22 +80,25 @@ def item(photo) -> dict:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--album", action="append", required=True,
-                    help='Photos album to export, e.g. "Concerts" (repeat for several albums)')
+                    help='Photos album to export, e.g. allconcerts (repeat for several albums)')
     ap.add_argument("--out", default="concerts_manifest.json")
     ap.add_argument("--library", help="path to a .photoslibrary other than the system library")
     args = ap.parse_args(argv)
 
     photosdb = osxphotos.PhotosDB(dbfile=args.library) if args.library else osxphotos.PhotosDB()
-    known = set(photosdb.albums)
-    missing = [a for a in args.album if a not in known]
+    # Photos keeps album names exactly as typed, trailing spaces included ("allconcerts "), so match loosely:
+    # same name once spaces at the ends and capitals are ignored.
+    by_loose = {a.strip().casefold(): a for a in photosdb.albums}
+    albums = [by_loose.get(a.strip().casefold()) for a in args.album]
+    missing = [a for a, real in zip(args.album, albums) if real is None]
     if missing:
-        sys.exit(f"No album named {missing}. Albums in this library: {sorted(known)}")
+        sys.exit(f"No album named {missing}. Albums in this library: {sorted(photosdb.albums)}")
 
-    photos = [p for p in photosdb.photos(albums=args.album) if not p.intrash]
+    photos = [p for p in photosdb.photos(albums=albums) if not p.intrash]
     items = sorted((item(p) for p in photos), key=lambda i: i["taken_at"])
     manifest = {
         "exported_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
-        "albums": args.album,
+        "albums": albums,
         "osxphotos_version": getattr(osxphotos, "__version__", None),
         "items": items,
     }

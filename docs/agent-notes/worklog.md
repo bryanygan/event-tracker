@@ -340,3 +340,8 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   (osxphotos, metadata only), `tracker/archive.py` (ingest, group into shows, setlist.fm candidates, confirm with
   opener/headliner splits, skip), tables `shows`, `show_acts`, `media`, `SetlistFmClient.setlists_on`.
   14 tests in `tests/test_archive.py`. Not wired into `run.py` or the dashboard yet (CLI only).
+- First run against the real Photos library (metadata only, Mac). Fixes from it: album names matched loosely
+  (trailing space), same-night merge of drifted clusters (median positions), tiny shows listed last. New
+  `tracker/archive_list.py`: the user's own show list lined up with the footage's nights (festival anchors,
+  `confirm --from-list`). Real artist names in the step-1 tests/docstring swapped for invented ones. 22 archive
+  tests pass; the full suite on the Mac has the same 7 failures as `main` (time/OS-specific, not archive).

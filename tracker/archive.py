@@ -20,8 +20,8 @@ Usage (from the project folder):
     .venv\\Scripts\\python -m tracker.archive review             # shows waiting for you
     .venv\\Scripts\\python -m tracker.archive show 12            # one show's clips and candidates
     .venv\\Scripts\\python -m tracker.archive confirm 12                          # take candidate 1
-    .venv\\Scripts\\python -m tracker.archive confirm 12 --pick 2 --headliner "Frost Children" --split "Frost Children=21:10"
-    .venv\\Scripts\\python -m tracker.archive confirm 12 --artist "Tiffany Day" --venue "PhilaMOCA"   # not on setlist.fm
+    .venv\\Scripts\\python -m tracker.archive confirm 12 --pick 2 --headliner "Velvet Static" --split "Velvet Static=21:10"
+    .venv\\Scripts\\python -m tracker.archive confirm 12 --artist "Moth Parade" --venue "PhilaMOCA"   # not on setlist.fm
     .venv\\Scripts\\python -m tracker.archive skip 12             # not a concert
 """
 from __future__ import annotations
@@ -34,11 +34,12 @@ import sys
 from collections import Counter
 from contextlib import closing
 from datetime import date, datetime, time, timedelta, timezone
+from statistics import median
 from zoneinfo import ZoneInfo
 
 import requests
 
-from . import config, db, listening
+from . import archive_list, config, db, listening
 from .fetchers import setlistfm
 from .search import fold
 from .store import now_iso
@@ -164,7 +165,50 @@ def _cluster(rows: list) -> list[list]:
             lat_sum, lon_sum, located = lat_sum + r["lat"], lon_sum + r["lon"], located + 1
     if cur:
         groups.append(cur)
-    return groups
+    return _merge_same_night(groups)
+
+
+def _centroid(cluster: list) -> tuple[float, float] | None:
+    """Median, not mean: two drifted clips 8 mi off shouldn't drag a cluster away from the grounds it's at."""
+    located = [r for r in cluster if r["lat"] is not None]
+    if not located:
+        return None
+    return median(r["lat"] for r in located), median(r["lon"] for r in located)
+
+
+def _belong_together(a: list, b: list) -> bool:
+    """Two neighbouring clusters from the same night: one show that got split, or two shows?
+    Real data: a festival day split into 8 because a few clips (GPS drift, the walk out) sat ~2 mi from the grounds.
+    So a small cluster (ARCHIVE_SMALL_CLUSTER clips or fewer) rejoins its neighbour within ARCHIVE_MERGE_MILES,
+    and two big ones rejoin only within ARCHIVE_MAX_MILES. Never across a gap longer than ARCHIVE_MAX_GAP_HOURS."""
+    if show_night(datetime.fromisoformat(a[0]["taken_local"])) != show_night(datetime.fromisoformat(b[0]["taken_local"])):
+        return False
+    gap = datetime.fromisoformat(b[0]["taken_at"]) - datetime.fromisoformat(a[-1]["taken_at"])
+    if gap > timedelta(hours=config.ARCHIVE_MAX_GAP_HOURS):
+        return False
+    ca, cb = _centroid(a), _centroid(b)
+    if ca is None or cb is None:
+        return True  # nothing says they're apart
+    miles = setlistfm.miles_between(ca[0], ca[1], cb[0], cb[1])
+    small = min(len(a), len(b)) <= config.ARCHIVE_SMALL_CLUSTER
+    return miles <= (config.ARCHIVE_MERGE_MILES if small else config.ARCHIVE_MAX_MILES)
+
+
+def _merge_same_night(groups: list[list]) -> list[list]:
+    """Rejoin neighbouring clusters that _belong_together, smallest first, until nothing changes. Smallest first
+    so a stray clip between two halves of a festival day is absorbed, and the two halves can then meet."""
+    groups = [g for g in groups]
+    while True:
+        pairs = [i for i in range(len(groups) - 1) if _belong_together(groups[i], groups[i + 1])]
+        if not pairs:
+            return groups
+        i = min(pairs, key=lambda k: min(len(groups[k]), len(groups[k + 1])))
+        groups[i:i + 2] = [groups[i] + groups[i + 1]]
+
+
+def is_tiny(show) -> bool:
+    """A show this small is probably not a concert (a photo from the walk home, a saved screenshot)."""
+    return show["media_count"] <= config.ARCHIVE_TINY_SHOW
 
 
 def _duplicates(cluster: list) -> dict[str, str]:
@@ -296,9 +340,10 @@ def search_city(show) -> str | None:
     return None
 
 
-def candidates_for(conn, show, client: setlistfm.SetlistFmClient) -> list[dict]:
+def candidates_for(conn, show, client: setlistfm.SetlistFmClient, list_acts: set[str] | None = None) -> list[dict]:
     """setlist.fm setlists that night near the show, one entry per venue with its acts, best guess first.
-    Acts are ordered by songs logged (the headliner usually played the most); you can override on confirm."""
+    Acts are ordered by songs logged (the headliner usually played the most); you can override on confirm.
+    list_acts: artist keys your own list puts on this night (archive_list), the strongest hint there is."""
     city = search_city(show)
     if not city:
         return []
@@ -325,7 +370,10 @@ def candidates_for(conn, show, client: setlistfm.SetlistFmClient) -> list[dict]:
             why.append(f"Apple places the clips at {show['place']}")
         for act in entry["acts"]:
             k = listening.artist_key(act["artist"])
-            if k in known:
+            if list_acts and k in list_acts:
+                score += 5
+                why.append(f"{act['artist']} is on your list around this night")
+            elif k in known:
                 score += 2 if known[k] else 1
                 why.append(f"{act['artist']} is on your watchlist" + (" (seen live)" if known[k] else ""))
         if len(entry["acts"]) >= 5:
@@ -347,9 +395,10 @@ def match(conn, client: setlistfm.SetlistFmClient | None = None, *, limit: int =
     rows = conn.execute(f"SELECT * FROM shows WHERE status IN ({', '.join('?' * len(statuses))}) "
                         "ORDER BY show_date DESC LIMIT ?", [*statuses, limit]).fetchall()
     done = 0
+    guesses = archive_list.guesses(conn)
     for show in rows:
         try:
-            cands = candidates_for(conn, show, client)
+            cands = candidates_for(conn, show, client, archive_list.act_keys(guesses.get(show["id"])))
         except requests.RequestException as exc:
             log.warning("setlist.fm lookup failed for show %s: %s (stopping for this run)", show["id"], exc)
             break
@@ -384,20 +433,58 @@ def _find_act(acts: list[dict], name: str) -> int:
     raise ValueError(f"{name!r} isn't one of this show's acts: {[a['artist'] for a in acts]}")
 
 
+def _typed_act(name: str) -> dict:
+    return {"artist": name.strip(), "mbid": None, "setlist_id": None, "url": None, "tour": None, "songs": []}
+
+
+def _acts_from_list(conn, show, number: int) -> tuple[list[dict], str | None]:
+    """Acts from a night in your list, headliner first (your list has the headliner last). Where setlist.fm's
+    candidates for this show have the same artist, its setlist comes along, and so does its venue."""
+    if number:
+        block = archive_list.find_block(number)
+    else:
+        guess = archive_list.guesses(conn).get(show["id"])
+        if guess is None:
+            raise ValueError("your list has no night lined up with this show: name one with --from-list N")
+        if len(guess.blocks) > 1:
+            raise ValueError("your list could be any of " + "; ".join(b.describe() for b in guess.blocks)
+                             + ". Pick one with --from-list N")
+        block = guess.blocks[0]
+    found: dict[str, tuple[dict, str]] = {}
+    for cand in json.loads(show["candidates"] or "[]"):
+        for act in cand["acts"]:
+            found.setdefault(listening.artist_key(act["artist"]), (act, cand["venue"]))
+    acts, venues, seen = [], Counter(), set()
+    for name in reversed(block.acts):
+        if listening.artist_key(name) in seen:  # "Name x2 (DJ Set)" at the afterparty: one act per artist
+            continue
+        seen.add(listening.artist_key(name))
+        hit = found.get(listening.artist_key(name))
+        if hit:
+            acts.append({**hit[0], "artist": name})  # your spelling, setlist.fm's setlist
+            venues[hit[1]] += 1
+        else:
+            acts.append(_typed_act(name))
+    return acts, (venues.most_common(1)[0][0] if venues else None)
+
+
 def confirm(conn, show_id: int, *, pick: int | None = None, artists: list[str] | None = None,
             venue: str | None = None, headliner: str | None = None, splits: dict[str, str] | None = None,
-            rating: int | None = None, notes: str | None = None) -> dict:
-    """Confirm a whole show. Either pick a setlist.fm candidate (1 = the first listed) or name the acts yourself,
-    headliner first. splits: {act: "HH:MM"} = clips from that time on are that act's; without splits, a one-act
+            rating: int | None = None, notes: str | None = None, from_list: int | None = None) -> dict:
+    """Confirm a whole show. Either pick a setlist.fm candidate (1 = the first listed), take a night from your own
+    list (from_list: its L number, or 0 for the one night it can only be), or name the acts yourself, headliner
+    first. splits: {act: "HH:MM"} = clips from that time on are that act's; without splits, a one-act
     show gets every clip and a multi-act show leaves them unassigned until you split it."""
     show = conn.execute("SELECT * FROM shows WHERE id=?", (show_id,)).fetchone()
     if show is None:
         raise ValueError(f"no show {show_id}")
     if rating is not None and not 1 <= rating <= 5:
         raise ValueError("rating is 1-5")
-    if artists:
-        acts = [{"artist": n.strip(), "mbid": None, "setlist_id": None, "url": None, "tour": None, "songs": []}
-                for n in artists if n.strip()]
+    if from_list is not None:
+        acts, venue_name = _acts_from_list(conn, show, from_list)
+        venue_name = venue or venue_name
+    elif artists:
+        acts = [_typed_act(n) for n in artists if n.strip()]
         venue_name = venue
     else:
         cands = json.loads(show["candidates"] or "[]")
@@ -469,7 +556,11 @@ def print_review(conn, statuses=WAITING) -> None:
     if not rows:
         print("Nothing waiting.")
         return
-    for s in rows:
+    rows = sorted(rows, key=is_tiny)  # stable: tiny "shows" go last, each part still newest first
+    listed = archive_list.guesses(conn)
+    for i, s in enumerate(rows):
+        if is_tiny(s) and (i == 0 or not is_tiny(rows[i - 1])):
+            print(f"\nProbably not shows ({config.ARCHIVE_TINY_SHOW} items or fewer): `skip ID` if not.")
         cands = json.loads(s["candidates"] or "[]")
         top = cands[0] if cands else None
         guess = (f"{top['venue']}: " + ", ".join(a["artist"] for a in top["acts"][:3])
@@ -477,7 +568,12 @@ def print_review(conn, statuses=WAITING) -> None:
         where = s["place"] or s["city"] or "no location"
         print(f"#{s['id']:<4} {s['show_date']}  {s['video_count']:>3} videos / {s['media_count']:>3} items  "
               f"{where[:28]:<28} {s['status']:<10} {guess}")
-    print(f"\n{len(rows)} shows. `show ID` for details, `confirm ID` to take candidate 1.")
+        g = listed.get(s["id"])
+        if g:
+            print(f"      your list: {g.blocks[0].describe()[:110]}" if g.exact
+                  else f"      your list: one of L{g.blocks[0].number}-L{g.blocks[-1].number}")
+    print(f"\n{len(rows)} shows. `show ID` for details, `confirm ID` to take candidate 1, "
+          "`confirm ID --from-list` to take your list's night.")
 
 
 def print_show(conn, show_id: int) -> None:
@@ -507,6 +603,11 @@ def print_show(conn, show_id: int) -> None:
             print(f"      {a['artist']}: {len(a['songs'])} songs{tour}  {a['url'] or ''}")
     if s["candidates"]:
         print("\n  Setlists from setlist.fm.")
+    g = archive_list.guesses(conn).get(show_id)
+    if g:
+        print("\n  Your list " + ("puts this night at:" if g.exact else "could be any of:"))
+        for b in g.blocks:
+            print(f"    {b.describe()}")
 
 
 def _splits(values: list[str] | None) -> dict[str, str]:
@@ -541,6 +642,8 @@ def main(argv=None) -> None:
     p.add_argument("id", type=int)
     p.add_argument("--pick", type=int, help="candidate number from `show` (default 1)")
     p.add_argument("--artist", action="append", help="name the acts yourself, headliner first (repeat)")
+    p.add_argument("--from-list", type=int, nargs="?", const=0, metavar="N",
+                   help="take the acts from your list (data/archive/artistlist.txt): night LN, or the only one it can be")
     p.add_argument("--venue")
     p.add_argument("--headliner", help="which candidate act headlined, if not the one listed first")
     p.add_argument("--split", action="append", help='"Artist=HH:MM": clips from then on are that act\'s (repeat)')
@@ -566,7 +669,7 @@ def main(argv=None) -> None:
             elif args.cmd == "confirm":
                 result = confirm(conn, args.id, pick=args.pick, artists=args.artist, venue=args.venue,
                                  headliner=args.headliner, splits=_splits(args.split), rating=args.rating,
-                                 notes=args.note)
+                                 notes=args.note, from_list=args.from_list)
                 print(json.dumps(result, indent=1, ensure_ascii=False))
             elif args.cmd == "skip":
                 skip(conn, args.id)
