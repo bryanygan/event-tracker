@@ -31,7 +31,8 @@ STATUS_FILE = config.DATA_DIR / "showcase_status.json"
 # Keys dropped wherever they appear: listening history, private notes, costs
 PRIVATE_KEYS = {"my_plays", "your_plays", "plays", "seen_live", "my_bucket", "tier", "notes", "cost_usd",
                 "month_cost_usd", "drafting", "publish", "edit_url", "error", "metrics_due",
-                "image_url"}  # show posters and artist photos belong to their owners: not on the public site
+                "image_url",  # show posters and artist photos belong to their owners: not on the public site
+                "your_notes", "clips"}  # archive (backstop: drop_archive removes archive items whole)
 # Play counts written into reason lines and titles ("in your rotation (412 plays)", ", 88 plays", "🎧 ")
 _SCRUB = [(re.compile(r"\s*\(\d[\d,]* plays?\)"), ""), (re.compile(r",\s*\d[\d,]* plays?\b"), ""),
           (re.compile(r"🎧\s?\d*"), "")]
@@ -51,23 +52,34 @@ def configured() -> bool:
     return bool(config.SHOWCASE_PROJECT)
 
 
-def _is_archive(value) -> bool:
-    """An idea, draft or post from your own footage (archive_ideas.py): it says which nights you were where."""
+def _is_archive(value, alert_ids: frozenset = frozenset()) -> bool:
+    """An idea, draft or post from your own footage (archive_ideas.py): it says which nights you were where.
+    A post is caught by its idea (alert_ids) or the facts frozen into it, even if you changed its format."""
     if not isinstance(value, dict):
         return False
-    fmt = value.get("format")
-    facts = value.get("facts") if isinstance(value.get("facts"), dict) else {}
-    return (value.get("kind") == config.ARCHIVE_KIND or value.get("pillar") == "archive"
-            or (isinstance(fmt, str) and fmt.startswith("archive_"))
-            or str(facts.get("format") or "").startswith("archive_"))
+    if value.get("kind") == config.ARCHIVE_KIND or value.get("pillar") == "archive" or value.get("lane") == "archive":
+        return True
+    if value.get("alert_id") is not None and value.get("alert_id") in alert_ids:
+        return True
+    for facts in (value, value.get("facts"), value.get("facts_snapshot"), value.get("opportunity_snapshot")):
+        if isinstance(facts, str):
+            try:
+                facts = json.loads(facts)
+            except ValueError:
+                continue
+        if isinstance(facts, dict) and (str(facts.get("format") or "").startswith("archive_")
+                                        or facts.get("lane") == "archive"):
+            return True
+    return False
 
 
-def drop_archive(value):
-    """A copy with every archive item taken out of every list, however deep. Nothing from the archive is public."""
+def drop_archive(value, alert_ids: frozenset = frozenset()):
+    """A copy with every archive item taken out of every list, however deep. Nothing from the archive is public.
+    alert_ids: the archive ideas' ids, so posts made from them go too."""
     if isinstance(value, dict):
-        return {k: drop_archive(v) for k, v in value.items()}
+        return {k: drop_archive(v, alert_ids) for k, v in value.items()}
     if isinstance(value, list):
-        return [drop_archive(v) for v in value if not _is_archive(v)]
+        return [drop_archive(v, alert_ids) for v in value if not _is_archive(v, alert_ids)]
     return value
 
 
@@ -156,8 +168,10 @@ def export(conn, out_dir: Path = SITE_DIR) -> Path:
                                     for r in news_sources["checks"]]},
         "stories": api.news_stories(days=14, c=conn),
     }
+    archive_ids = frozenset(r["id"] for r in conn.execute("SELECT id FROM alerts WHERE kind=?", (config.ARCHIVE_KIND,)))
     for name, payload in files.items():
-        (data / f"{name}.json").write_text(json.dumps(clean(drop_archive(payload)), ensure_ascii=False), encoding="utf-8")
+        (data / f"{name}.json").write_text(json.dumps(clean(drop_archive(payload, archive_ids)), ensure_ascii=False),
+                                           encoding="utf-8")
     (out_dir / "_headers").write_text(publish.HEADERS_FILE, encoding="utf-8")
     (out_dir / "robots.txt").write_text("User-agent: *\nDisallow: /\n", encoding="utf-8")
     log.info("Exported showcase to %s (%d ideas, %d events)", out_dir, len(files["alerts"]), len(files["events"]))

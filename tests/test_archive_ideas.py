@@ -127,3 +127,13 @@ def test_tiktok_import_is_idempotent_and_reads_the_export_time_from_the_name(con
     assert (m["views"], m["saves"], m["source"]) == (291400, 3277, "tiktok_export")
     p = conn.execute("SELECT * FROM posts").fetchone()
     assert p["length_seconds"] == 27 and p["format"] == "imported"
+
+
+def test_a_post_from_an_archive_idea_stays_off_the_showcase_even_with_its_format_changed():
+    posts = [{"alert_id": 7, "format": "footage", "title": "a"},                                   # by its idea
+             {"alert_id": None, "format": "x", "facts_snapshot": {"format": "archive_throwback"}},  # by its facts
+             {"alert_id": None, "format": "x", "facts_snapshot": '{"format": "archive_returning"}'},
+             {"alert_id": None, "format": "x", "opportunity_snapshot": {"lane": "archive"}},
+             {"alert_id": 8, "format": "imported", "title": "kept"}]
+    assert showcase.drop_archive({"posts": posts}, frozenset({7})) == {"posts": [posts[-1]]}
+    assert showcase.clean({"your_notes": "mine", "clips": [1], "title": "t"}) == {"title": "t"}
