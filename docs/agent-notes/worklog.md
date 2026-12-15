@@ -333,3 +333,10 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 - "What to post" cards had no "Facts & draft" button for 38 of 138 ideas: the view loaded `/api/alerts` (vinyl left
   out, newest 100 only) and the button needs the idea. It now asks for `kind=any&limit=1000`. Vinyl story drafts
   ("Research & write draft") were only reachable from the Vinyl tab before.
+
+## 2026-12-15
+
+- Concert archive step 1 on `feature/concert-archive` (see archive.md): `scripts/mac/export_manifest.py`
+  (osxphotos, metadata only), `tracker/archive.py` (ingest, group into shows, setlist.fm candidates, confirm with
+  opener/headliner splits, skip), tables `shows`, `show_acts`, `media`, `SetlistFmClient.setlists_on`.
+  14 tests in `tests/test_archive.py`. Not wired into `run.py` or the dashboard yet (CLI only).

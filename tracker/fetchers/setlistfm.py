@@ -115,6 +115,20 @@ class SetlistFmClient:
             return {"date": d, "venue": venue, "checked_back_to": oldest, "acts": self.lineup_size(venue_id, d)}
         return {"date": None, "venue": None, "checked_back_to": oldest, "acts": None}
 
+    def setlists_on(self, d: date, city: str, max_pages: int = 3) -> list[dict]:
+        """Every setlist logged on that date in a city, for matching your camera roll to shows (archive.py).
+        cityName is fuzzy (Philadelphia also returns Camden), so callers filter by coordinates. 20 per page;
+        a big city on a Saturday can pass 20, hence up to max_pages calls."""
+        out: list[dict] = []
+        for page in range(1, max_pages + 1):
+            body = self._get("/search/setlists", {"date": d.strftime("%d-%m-%Y"), "cityName": city, "p": page})
+            batch = (body or {}).get("setlist", [])
+            out.extend(batch)
+            total = (body or {}).get("total", 0)
+            if not batch or len(out) >= total:
+                break
+        return out
+
     def lineup_size(self, venue_id: str | None, d: date) -> int | None:
         """How many artists have setlists at that venue that day. setlist.fm has no festival flag, but this
         separates "their own show" (headliner + openers, ~1-4) from radio shows and festivals

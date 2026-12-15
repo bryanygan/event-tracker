@@ -556,6 +556,69 @@ CREATE TABLE IF NOT EXISTS llm_calls (
     cost_usd REAL,
     error TEXT                      -- set when the call failed (it still counts against the cap)
 );
+
+-- Your concert camera roll (tracker/archive.py). Metadata only, read from the manifest your Mac exports
+-- (scripts/mac/export_manifest.py); the videos stay in iCloud until you pick one to post.
+CREATE TABLE IF NOT EXISTS shows (
+    id INTEGER PRIMARY KEY,
+    show_date TEXT NOT NULL,        -- YYYY-MM-DD: the night it started (clips before 6 AM count as the night before)
+    starts_at TEXT,                 -- first clip, UTC ISO
+    ends_at TEXT,                   -- last clip, UTC ISO
+    lat REAL, lon REAL,             -- average of the clips that have a location
+    place TEXT,                     -- Apple's place name for most of the clips (often the venue)
+    city TEXT, state TEXT, country TEXT,
+    media_count INTEGER NOT NULL DEFAULT 0,
+    video_count INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'unmatched',  -- unmatched, suggested, no_match, confirmed, not_a_show
+    candidates TEXT,                -- JSON: setlist.fm's setlists that night nearby, grouped by venue (archive.match)
+    candidates_checked_at TEXT,
+    venue TEXT,                     -- set when you confirm
+    rating INTEGER,                 -- your 1-5, for "would I see them again" and rankings. Never guessed.
+    notes TEXT,                     -- your words about the night; drafts may quote your opinion only from here
+    confirmed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_shows_date ON shows(show_date);
+
+-- Who played a confirmed show. position 0 = headliner.
+CREATE TABLE IF NOT EXISTS show_acts (
+    show_id INTEGER NOT NULL REFERENCES shows(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    artist TEXT NOT NULL,
+    mbid TEXT,                      -- MusicBrainz id from setlist.fm (NULL when typed by hand)
+    setlistfm_id TEXT,
+    setlistfm_url TEXT,             -- credit setlist.fm wherever its data is shown
+    tour TEXT,
+    songs TEXT,                     -- JSON list of song names in set order (tape intros left out); for song ID later
+    starts_local TEXT,              -- your split: clips from this local time on belong to this act (YYYY-MM-DDTHH:MM)
+    PRIMARY KEY (show_id, position)
+);
+
+CREATE TABLE IF NOT EXISTS media (
+    uuid TEXT PRIMARY KEY,          -- Apple Photos id: the same in every export, used to download one file later
+    filename TEXT NOT NULL,         -- original name, e.g. IMG_4821.MOV
+    kind TEXT NOT NULL,             -- video, photo
+    taken_at TEXT NOT NULL,         -- UTC ISO
+    taken_local TEXT NOT NULL,      -- wall-clock time where it was taken (YYYY-MM-DDTHH:MM:SS), for splits
+    lat REAL, lon REAL,
+    place TEXT, city TEXT, state TEXT, country TEXT,
+    duration REAL,                  -- seconds; NULL for photos (and if Photos didn't record it)
+    width INTEGER, height INTEGER,
+    edited INTEGER NOT NULL DEFAULT 0,      -- trimmed or edited inside Photos
+    cloud_only INTEGER NOT NULL DEFAULT 0,  -- original not downloaded to the Mac at export time
+    bytes INTEGER,
+    favorite INTEGER NOT NULL DEFAULT 0,
+    labels TEXT,                    -- JSON: Apple's image labels
+    show_id INTEGER REFERENCES shows(id) ON DELETE SET NULL,
+    act_position INTEGER,           -- show_acts.position it belongs to; NULL = not split yet
+    duplicate_of TEXT,              -- uuid of a longer video that started the same moment (a trimmed copy)
+    removed INTEGER NOT NULL DEFAULT 0,     -- 1 = gone from the album in the latest manifest (kept, never deleted)
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_media_taken ON media(taken_at);
+CREATE INDEX IF NOT EXISTS idx_media_show ON media(show_id);
 """
 
 

@@ -520,3 +520,12 @@ VINYL_STORY_MODEL = os.getenv("VINYL_STORY_MODEL", "claude-sonnet-5-5").strip()
 VINYL_CHECK_MODEL = os.getenv("VINYL_CHECK_MODEL", "claude-haiku-5-5").strip()
 VINYL_WEB_SEARCHES = 6                # "Dig deeper": web searches per record, at $10 per 1,000
 WEB_SEARCH_PRICE = 0.01
+
+# --- Concert archive (tracker/archive.py): your camera roll grouped into shows ---
+ARCHIVE_DIR = DATA_DIR / "archive"     # put the Mac's concerts_manifest.json here
+ARCHIVE_NIGHT_STARTS_HOUR = 6          # clips before 6 AM belong to the night before (encores, afters)
+ARCHIVE_MAX_GAP_HOURS = 3.0            # a longer gap between clips starts a new show (opener → headliner fits)
+ARCHIVE_MAX_MILES = 1.5                # a clip this far from the show's other clips starts a new show (festivals fit)
+ARCHIVE_DUPLICATE_SECONDS = 2          # a shorter video starting this close to a longer one is a trimmed copy
+ARCHIVE_MATCH_MILES = 25               # setlist.fm gives a venue's *city* coordinates, so this is generous
+ARCHIVE_MATCH_SHOWS_PER_RUN = 150      # 1-3 setlist.fm calls each, under its 1,440/day limit
