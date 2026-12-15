@@ -50,7 +50,7 @@ export type Draft = {
 export type Alert = {
   id: number
   key: string
-  kind: 'new_tour' | 'presale_soon' | 'weekend' | 'stacked_month' | 'status_change' | 'team_week' | 'big_game' | 'experience' | 'things_to_do' | 'music_story' | 'new_music_friday' | 'upcoming_albums' | 'emerging_artists' | 'vinyl'
+  kind: 'new_tour' | 'presale_soon' | 'weekend' | 'stacked_month' | 'status_change' | 'team_week' | 'big_game' | 'experience' | 'things_to_do' | 'music_story' | 'new_music_friday' | 'upcoming_albums' | 'emerging_artists' | 'vinyl' | 'archive'
   title: string
   score: number
   facts: { shows?: ShowFacts[]; show?: ShowFacts; [k: string]: unknown }
@@ -245,8 +245,8 @@ export type QueueItem = {
   series: string | null // your series, else the format's default
   series_set: string | null // the series you typed (null = the default)
   format: string
-  lane: 'lane' | 'other' | 'sports' | 'music' | 'local' | 'vinyl'
-  pillar: 'events' | 'music' | 'vinyl' // music: a story you sent or a roundup (music_formats.py); vinyl: vinyl.py
+  lane: 'lane' | 'other' | 'sports' | 'music' | 'local' | 'vinyl' | 'archive'
+  pillar: 'events' | 'music' | 'vinyl' | 'archive' // music: a story you sent or a roundup (music_formats.py); vinyl: vinyl.py; archive: your footage (archive_ideas.py)
 }
 
 // Editorial calendar (tracker/planner.py)

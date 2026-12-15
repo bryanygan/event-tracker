@@ -51,6 +51,26 @@ def configured() -> bool:
     return bool(config.SHOWCASE_PROJECT)
 
 
+def _is_archive(value) -> bool:
+    """An idea, draft or post from your own footage (archive_ideas.py): it says which nights you were where."""
+    if not isinstance(value, dict):
+        return False
+    fmt = value.get("format")
+    facts = value.get("facts") if isinstance(value.get("facts"), dict) else {}
+    return (value.get("kind") == config.ARCHIVE_KIND or value.get("pillar") == "archive"
+            or (isinstance(fmt, str) and fmt.startswith("archive_"))
+            or str(facts.get("format") or "").startswith("archive_"))
+
+
+def drop_archive(value):
+    """A copy with every archive item taken out of every list, however deep. Nothing from the archive is public."""
+    if isinstance(value, dict):
+        return {k: drop_archive(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [drop_archive(v) for v in value if not _is_archive(v)]
+    return value
+
+
 def clean(value):
     """A copy with the private keys removed and play counts scrubbed out of every string."""
     if isinstance(value, dict):
@@ -137,7 +157,7 @@ def export(conn, out_dir: Path = SITE_DIR) -> Path:
         "stories": api.news_stories(days=14, c=conn),
     }
     for name, payload in files.items():
-        (data / f"{name}.json").write_text(json.dumps(clean(payload), ensure_ascii=False), encoding="utf-8")
+        (data / f"{name}.json").write_text(json.dumps(clean(drop_archive(payload)), ensure_ascii=False), encoding="utf-8")
     (out_dir / "_headers").write_text(publish.HEADERS_FILE, encoding="utf-8")
     (out_dir / "robots.txt").write_text("User-agent: *\nDisallow: /\n", encoding="utf-8")
     log.info("Exported showcase to %s (%d ideas, %d events)", out_dir, len(files["alerts"]), len(files["events"]))

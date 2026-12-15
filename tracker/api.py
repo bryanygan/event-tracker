@@ -173,13 +173,14 @@ def source_health(c=Depends(get_db)):
 
 @app.get("/api/alerts")
 def list_alerts(status: str = "open", limit: int = 100, kind: str = "", c=Depends(get_db)):
-    """Ideas for the Alerts tab. Vinyl ideas live on the Vinyl tab: they're left out unless kind=vinyl.
+    """Ideas for the Alerts tab. Vinyl and archive (your footage) ideas are left out unless kind=vinyl/archive.
     kind=any is every idea, for "What to post", which lists all of them."""
     where = {"open": "a.status != 'dismissed'", "dismissed": "a.status = 'dismissed'", "all": "1=1"}.get(status)
     if where is None:
         raise HTTPException(400, "status must be open, dismissed or all")
-    pillar, args = {config.VINYL_KIND: ("a.kind = ?", [config.VINYL_KIND]), "any": ("1=1", [])}.get(
-        kind, ("a.kind != ?", [config.VINYL_KIND]))
+    pillar, args = {config.VINYL_KIND: ("a.kind = ?", [config.VINYL_KIND]),
+                    config.ARCHIVE_KIND: ("a.kind = ?", [config.ARCHIVE_KIND]), "any": ("1=1", [])}.get(
+        kind, ("a.kind NOT IN (?, ?)", [config.VINYL_KIND, config.ARCHIVE_KIND]))
     alerts = [dict(r) for r in c.execute(
         f"SELECT * FROM alerts a WHERE {where} AND {pillar} ORDER BY a.created_at DESC, a.score DESC LIMIT ?",
         (*args, limit))]

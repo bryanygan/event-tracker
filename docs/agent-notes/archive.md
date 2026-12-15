@@ -40,3 +40,22 @@ The album's name in Photos has a trailing space; the export script matches album
 3. Archive detectors (anniversary, artist returning to Philly, venue upgrade, vinyl overlap) feeding the queue.
 4. Export: a clean 9:16 clip plus copy buttons (text goes on in TikTok's own editor); B-roll search.
 5. Feedback: `posts` / `post_metrics` already exist; add the source clip to a post.
+
+## Caption-on-clip ideas (built 2026-12-15, same branch)
+
+`tracker/archive_ideas.py`, kind `archive` ("My footage" in What to post). Only confirmed shows feed it.
+
+| Idea | When |
+|---|---|
+| `archive_anniversary` | a show you went to falls on a date in the next 7 days, a year or more later (headliner only) |
+| `archive_returning` | an upcoming listing names an artist you've filmed (headliner or support); the new date comes from the listing |
+| `archive_throwback` | one a day: highest-rated act not posted (TikTok hashtags/titles) or pitched in 30 days; headliners and acts with their own clips first |
+
+- Caption options are the dashboard's angles: the user's own four first, then relatable lines, each only when its
+  facts exist. "best performance" only from a 5/5 rating, and never for an opener (the rating is the night's).
+  Songs aren't named until song ID can confirm one. The show's notes are the post's description, verbatim.
+- Drafts are templated (no model, never auto-drafted): caption, clips to pull (favorites first, then longest,
+  trimmed copies left out), the upcoming date, the setlist.fm link.
+- `tracker/tiktok_import.py`: the TikTok analytics CSV into posts + post_metrics (matched by URL, one reading per
+  export, export time from the file name). Feeds the throwback's "posted lately" and format analytics.
+- **Showcase:** `showcase.drop_archive` removes every archive idea, draft and post from every exported file.

@@ -535,3 +535,10 @@ ARCHIVE_TINY_SHOW = 2                  # a "show" with this many items or fewer 
 ARCHIVE_DUPLICATE_SECONDS = 2          # a shorter video starting this close to a longer one is a trimmed copy
 ARCHIVE_MATCH_MILES = 25               # setlist.fm gives a venue's *city* coordinates, so this is generous
 ARCHIVE_MATCH_SHOWS_PER_RUN = 150      # 1-3 setlist.fm calls each, under its 1,440/day limit
+
+# --- Archive ideas (tracker/archive_ideas.py): caption-on-clip ideas from confirmed shows ---
+ARCHIVE_KIND = "archive"
+ARCHIVE_ANNIVERSARY_LOOKAHEAD_DAYS = 7  # raise "N years ago today" this many days ahead
+ARCHIVE_REPEAT_DAYS = 30               # the daily throwback skips artists you posted or were pitched this recently
+ARCHIVE_CLIPS_PER_IDEA = 5             # clips listed to pull from Photos
+ARCHIVE_ARTISTS_SEEN_HOOK_MIN = 25     # "i've seen N artists live" once N (confirmed acts) is worth saying

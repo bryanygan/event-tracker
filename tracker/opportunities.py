@@ -282,6 +282,19 @@ def evaluate_vinyl(alert: dict, draft: dict | None, posts: list[dict], now: date
             "rules_version": 1, "trend_notes": [], "lane": "vinyl"}
 
 
+def evaluate_archive(alert: dict, draft: dict | None, posts: list[dict], now: datetime) -> dict:
+    """An idea from your own footage (archive_ideas.py): the score is the idea's own (anniversaries and returning
+    artists over the daily throwback), the reasons are its facts."""
+    expires = _dt(alert["expires_at"])
+    caveats = []
+    if not alert["facts"].get("clips_split_by_act", True):
+        caveats.append("This show's clips aren't split by act: check the clip is the right artist")
+    return {"score": alert["score"], "band": music._band(alert["score"]), "coverage": 1.0, "components": [],
+            "reasons": list(alert["facts"].get("why") or []), "caveats": caveats, "post_by": alert["post_by"],
+            "expires_at": alert["expires_at"], "stage": stage(alert, draft, posts, bool(expires and now > expires), now),
+            "rules_version": 1, "trend_notes": [], "lane": "archive"}
+
+
 ACTIVE_STAGES = ("new", "shortlisted", "review", "needs_refresh", "approved", "filmed")
 
 
@@ -319,6 +332,12 @@ def queue(conn, now: datetime | None = None, alert_id: int | None = None) -> lis
             recs = [a["facts"]["record"]] if a["facts"].get("record") else a["facts"].get("records") or []
             links = [{"label": f"{r['artist']} · {r['title']}", "url": r["discogs_url"]} for r in recs
                      if r.get("discogs_url")]
+        elif a["kind"] == config.ARCHIVE_KIND:
+            opp = evaluate_archive(a, draft, posts_for.get(a["id"], []), now)
+            links = [{"label": f"{a['facts']['artist']} · setlist.fm", "url": a["facts"]["setlistfm_url"]}] \
+                if a["facts"].get("setlistfm_url") else []
+            if a["facts"].get("upcoming", {}).get("url"):
+                links.append({"label": f"Tickets · {a['facts']['upcoming']['date']}", "url": a["facts"]["upcoming"]["url"]})
         elif a["kind"] in config.MUSIC_KINDS:
             story = None
             if a["kind"] == "music_story":
@@ -343,7 +362,7 @@ def queue(conn, now: datetime | None = None, alert_id: int | None = None) -> lis
             "your_plays": a["facts"].get("your_plays") or 0,
             "links": links[:6],
             "pillar": "music" if a["kind"] in config.MUSIC_KINDS else "vinyl" if a["kind"] == config.VINYL_KIND
-                      else "events",
+                      else "archive" if a["kind"] == config.ARCHIVE_KIND else "events",
             "draft": None if draft is None else {k: draft[k] for k in ("id", "status", "hook", "warnings", "facts_changes")},
             "posts": [{"id": p["id"], "url": p["url"], "posted_at": p["posted_at"]} for p in posts_for.get(a["id"], [])],
             **opp,

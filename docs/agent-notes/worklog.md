@@ -345,3 +345,6 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   `tracker/archive_list.py`: the user's own show list lined up with the footage's nights (festival anchors,
   `confirm --from-list`). Real artist names in the step-1 tests/docstring swapped for invented ones. 22 archive
   tests pass; the full suite on the Mac has the same 7 failures as `main` (time/OS-specific, not archive).
+- Caption-on-clip (P1.5): `tracker/archive_ideas.py` (anniversary / returning artist / daily throwback, captions as
+  angles, templated drafts), `tracker/tiktok_import.py`, archive pillar in the queue and dashboard ("My footage"),
+  archive kept out of the showcase. Checked on real data in a scratch DB and in the dashboard; 9 new tests.
