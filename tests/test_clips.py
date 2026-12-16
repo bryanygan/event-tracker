@@ -239,3 +239,16 @@ def test_your_photos_edit_is_the_card_and_a_pre_cut_is_not_a_download(conn, vide
     assert conn.execute("SELECT COUNT(*) FROM clip_actions WHERE action='exported'").fetchone()[0] == 0
     out = clips.export(conn, card["moment_id"])  # the suggested range: already cut
     assert conn.execute("SELECT COUNT(*) FROM clip_exports").fetchone()[0] == 2 and out["seconds"] == 12.0
+
+
+def test_the_whole_recording_saves_untouched_and_a_cut_keeps_the_sources_bitrate(conn, videos):
+    archive.ingest(conn, [item("vid", "2024-05-01T21:30:00-04:00", 12)])
+    clips.add(conn, "vid", videos["trim"])
+    [card] = clips.picks(conn, DAY)["cards"]
+    whole, _ = clips.export_file(conn, clips.export(conn, card["moment_id"])["export_id"])
+
+    def packets(path):  # the video stream's packet checksums: equal only if nothing was re-encoded
+        return subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0", "-c", "copy", "-f",
+                               "framemd5", "-"], capture_output=True, text=True, check=True).stdout.splitlines()[-5:]
+    assert [l.split(",")[-1] for l in packets(whole)] == [l.split(",")[-1] for l in packets(videos["trim"])]
+    assert clips._encoders(True, 25)[0][clips._encoders(True, 25)[0].index("-b:v") + 1] == "25M"

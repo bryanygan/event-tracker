@@ -568,8 +568,17 @@ def export(conn, moment_id: int, start_ms: int | None = None, end_ms: int | None
                 "-map", "0:v:0", *(["-map", "0:a:0"] if rend["has_audio"] else []), *video, *audio,
                 "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", str(tmp)]))
 
-        hardware, software = _encoders(bool(rend["hdr"]))
-        if hardware and config.ARCHIVE_ENCODER != "software":
+        whole = s == 0 and e == rend["duration_ms"]
+        if whole:  # the whole recording: the original's own streams, untouched (first audio track only)
+            _atomic(root() / rel, lambda tmp: _run([
+                config.FFMPEG, "-nostdin", "-y", "-i", str(source), "-map", "0:v:0",
+                *(["-map", "0:a:0"] if rend["has_audio"] else []), "-c", "copy",
+                *(["-tag:v", "hvc1"] if _codec(source) == "hevc" else []),
+                "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", str(tmp)]))
+        hardware, software = _encoders(bool(rend["hdr"]), _mbps(source, rend["duration_ms"]))
+        if whole:
+            pass
+        elif hardware and config.ARCHIVE_ENCODER != "software":
             try:
                 cut(hardware)
             except MediaError:
@@ -592,16 +601,30 @@ def export(conn, moment_id: int, start_ms: int | None = None, end_ms: int | None
             "seconds": round((e - s) / 1000, 1)}
 
 
-def _encoders(hdr: bool) -> tuple[list[str] | None, list[str]]:
-    """(Intel Quick Sync, software) encoder arguments. HDR stays HDR: HEVC 10-bit with the HLG tags (H.264 can't
-    carry it); everything else is H.264. Quick Sync is ~8x faster on the mini PC's N95 (8 s vs 70 s for 7.5 s of
-    1080p HDR); where there isn't any (the Mac), the try fails at once and software takes over."""
+def _codec(path: Path) -> str | None:
+    out = _run([config.FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name",
+                "-of", "csv=p=0", str(path)])
+    return out.stdout.decode().strip() or None
+
+
+def _mbps(path: Path, duration_ms: int) -> int:
+    """The source's overall bitrate, so a cut keeps its quality (a fixed quality level came out at half of it,
+    visibly soft). Kept within 8-60 Mbps."""
+    return max(8, min(60, round(path.stat().st_size * 8 / max(duration_ms, 1) / 1000)))
+
+
+def _encoders(hdr: bool, mbps: int) -> tuple[list[str] | None, list[str]]:
+    """(Intel Quick Sync, software) encoder arguments at the source's bitrate. HDR stays HDR: HEVC 10-bit with the
+    HLG tags (H.264 can't carry it); everything else is H.264. Quick Sync is ~6x faster on the mini PC's N95
+    (about 12 s vs 70 s for 7.5 s of 1080p HDR); where there isn't any (the Mac), the try fails at once and
+    software takes over."""
+    rate = ["-b:v", f"{mbps}M", "-maxrate", f"{round(mbps * 1.5)}M", "-bufsize", f"{mbps * 2}M"]
     if hdr:
-        return (["-c:v", "hevc_qsv", "-tag:v", "hvc1", "-global_quality", "22", "-preset", "medium", "-pix_fmt",
+        return (["-c:v", "hevc_qsv", "-tag:v", "hvc1", *rate, "-preset", "medium", "-pix_fmt",
                  "p010le", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc"],
-                ["-c:v", "libx265", "-tag:v", "hvc1", "-crf", "20", "-preset", "veryfast", "-pix_fmt", "yuv420p10le"])
-    return (["-c:v", "h264_qsv", "-global_quality", "20", "-preset", "medium", "-pix_fmt", "nv12", "-profile:v", "high"],
-            ["-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p", "-profile:v", "high"])
+                ["-c:v", "libx265", "-tag:v", "hvc1", "-crf", "16", "-preset", "veryfast", "-pix_fmt", "yuv420p10le"])
+    return (["-c:v", "h264_qsv", *rate, "-preset", "medium", "-pix_fmt", "nv12", "-profile:v", "high"],
+            ["-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p", "-profile:v", "high"])
 
 
 def prerender(conn, rendition_ids: list[int] | None = None) -> int:
