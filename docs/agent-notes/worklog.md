@@ -397,4 +397,9 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 - Song ID test (ShazamIO, unofficial, audio-only 12 s snippets, not in the repo): 9/20 recognised, 8 consistent
   with the night's setlist or bill; one fan re-upload caught by the bill check. Not built yet: the user to choose
   ShazamIO vs ACRCloud.
+- Built song ID (`tracker/songid.py`, ShazamIO on the PC, optional, not in requirements.txt) and clip-written
+  captions (`tracker/clip_writer.py`, text-only Gemini). Song ID needed coverage, not aim: one snippet on each
+  analysed moment found 4/23, three spread 5/23, about one per 10 s (max 6) 8/23, all agreeing with the night's
+  setlist or bill; a fan re-upload was rejected. Misses: clips of 12 s or less (one snippet) and crowd-heavy audio.
+  Clip captions: 179 lines for 26 moments, 3 dropped by the checks, $0.14. Paid total so far $0.44 of the $2 cap.
 
