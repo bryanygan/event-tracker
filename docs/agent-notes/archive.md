@@ -33,15 +33,25 @@ The album's name in Photos has a trailing space; the export script matches album
 | Confirm | Pick a candidate or type the acts; `--split "Artist=HH:MM"` assigns clips to acts by time. Confirming sets `artist_identities.seen_live`, which music.py already scores. |
 | Opinions | `shows.rating` (1-5) and `shows.notes` are the user's. Drafts may only state the user's opinion from these. |
 
-## Next steps (agreed plan)
+## Post from Archive (built 2026-12-16, same branch)
 
-2. Analysis, on the gaming PC or a cloud API, not the mini PC: loud-moment windows (ffmpeg `ebur128`), song ID
-   with a confidence level (confirmed / probable / unknown, setlist order + Whisper + ShazamIO), a `moments` table
-   (start, end, description, best_use), vision tags. Test Gemini on 480p copies vs frames + a vision model on ~20
-   clips first. Unconfirmed songs are never named in a draft.
-3. Archive detectors (anniversary, artist returning to Philly, venue upgrade, vinyl overlap) feeding the queue.
-4. Export: a clean 9:16 clip plus copy buttons (text goes on in TikTok's own editor); B-roll search.
-5. Feedback: `posts` / `post_metrics` already exist; add the source clip to a post.
+The product direction since 2026-12-16 (the user's handoff brief, kept privately): find a moment worth posting,
+play it on the phone, copy text that sounds like the user, save the clean clip. Built in the brief's order;
+this replaces the old next-steps list.
+
+| Piece | What |
+| --- | --- |
+| Selection fixes (`archive_ideas.py`) | A trim that starts with a longer video stays pickable (grouped with its original, one card per group); only an exact copy (same start, length within `ARCHIVE_EXACT_COPY_SECONDS`) is hidden. Clips are scored (favorite, deliberate trim, postable length) before the list is cut, not "longest first". An opener/guest never gets unassigned or other acts' footage. Pitched ideas rotate an artist down; only real posts exclude it. Favorites count distinct videos only. Notes never become copy or facts. "N years ago today" only on the day ("this week" before). No "best performance" line (a rating isn't evidence). "tour" only when setlist.fm names one. |
+| `tracker/clips.py` | `renditions` (one exact file: Photos original or rendered edit, sha256, ffprobe duration in ms, displayed size, HDR), `moments` (ranges in ms; `whole` = unanalyzed), `clip_picks` (stable daily batch, "more" skips shown groups), `clip_actions` (viewed / saved / skipped / exported / posted, undo, request_key idempotency), `clip_exports` (cached per range). Preview (540-wide H.264, metadata stripped) and poster are made from the source file, so preview, range and export share one timeline; a new file for the same uuid retires the old moments. Export: accurate cut, H.264/AAC (HEVC 10-bit for HDR, which H.264 can't carry), no metadata, no burned text. Never holds a DB transaction while ffmpeg runs. CLI: `add`, `import <folder>` (manifest.json with sha256; mismatches skipped), `status`. |
+| API | `GET /api/archive/picks?view=today|saved`, `POST /api/archive/picks/next`, `GET /api/archive/media/{id}/preview|poster` (range requests), `POST /api/archive/moments/{id}/export`, `GET /api/archive/exports/{id}`, `POST /api/archive/moments/{id}/feedback`, `POST /api/archive/actions/{id}/undo`. Opaque ids, files resolved under `ARCHIVE_MEDIA_DIR` only; same host/origin/Access checks as everything else. |
+| Post from Archive tab | `dashboard/src/views/PostView.tsx`, beside What to post. Opens on a card; only the card crossing mid-screen plays (muted until "Tap for sound"); loops the range; start/end sliders, ±0.5 s nudges, "start/end here", restore, whole recording. Copy on-screen text / description / + hashtags (manual-select fallback). Save video = share sheet (iPhone: "Save Video" to Photos) else download; Save for later, Skip (7 days), Posted, each with Undo. Edits kept per moment on the device. Hidden in the snapshot. |
+| Privacy | `data/archive/media/` is under git-ignored `data/`. `tests/test_clips.py` plants sentinel values in every archive table and checks every file the showcase writes. |
+
+Still to do (in order): 2. `scripts/mac/export_clips.py`: request list of uuids, osxphotos export of the original
+and the rendered edit (test one local, one cloud-only, one edited first), sha256 manifest, copy to the PC; ffmpeg
+on the PC (`winget install Gyan.FFmpeg` or FFMPEG/FFPROBE in .env). 3. Analysis contract (validated JSON moments,
+fixture provider, opt-in Gemini with a cost estimate and spend cap) and a caption writing pass. 4. Saved/skip
+feedback already exists; one-tap artist fix on a card, Saved filters. 5. The 20-video pilot and its report.
 
 ## Caption-on-clip ideas (built 2026-12-15, same branch)
 

@@ -8,8 +8,8 @@ you. Three kinds of idea, all raised as alerts of kind "archive" and shown in "W
     archive_throwback     one pick a day for when there's nothing else to post: an artist you haven't posted lately
 
 Each idea carries caption options (angles in the dashboard, see captions()) and the clips to pull from Photos.
-Drafts are templated: no model, nothing invented. Opinions ("best performance") only appear when your rating
-says so, and your own words only from the show's notes. Songs aren't named until song ID can confirm one
+Drafts are templated: no model, nothing invented. No opinions: a 5-star night doesn't make anything a "best ever"
+performance, and the show's private notes never become copy. Songs aren't named until song ID can confirm one
 (phase 2): a setlist says what was played that night, not what's in a given clip.
 """
 from __future__ import annotations
@@ -53,19 +53,47 @@ def seen_acts(conn) -> list[dict]:
     return acts
 
 
-def clips_for(conn, show_id: int, position: int, act_count: int) -> tuple[list[dict], bool]:
-    """Videos to pull for this act: favorites first, then the longest. (clips, split): split=False means the show's
-    clips aren't assigned to acts yet, so these are the whole night's and you pick the right ones."""
-    cols = "uuid, filename, taken_local, duration, favorite, cloud_only"
-    base = "FROM media WHERE show_id=? AND removed=0 AND kind='video' AND duplicate_of IS NULL"
-    rows = conn.execute(f"SELECT {cols} {base} AND act_position=? ORDER BY favorite DESC, duration DESC LIMIT ?",
-                        (show_id, position, config.ARCHIVE_CLIPS_PER_IDEA)).fetchall()
+def _videos(conn, show_id: int) -> list[dict]:
+    """The night's playable videos: active, and an exact copy (same start, same length) only once. A trim that
+    starts with a longer video stays: it's a deliberate edit, grouped with its original (`group`)."""
+    rows = [dict(r) for r in conn.execute(
+        """SELECT uuid, filename, taken_local, duration, favorite, cloud_only, edited, act_position, duplicate_of
+           FROM media WHERE show_id=? AND removed=0 AND kind='video' ORDER BY taken_at, uuid""", (show_id,))]
+    by_uuid = {r["uuid"]: r for r in rows}
+    out = []
+    for r in rows:
+        parent = by_uuid.get(r["duplicate_of"])
+        if parent and abs((parent["duration"] or 0) - (r["duration"] or 0)) < config.ARCHIVE_EXACT_COPY_SECONDS:
+            continue  # the same video twice
+        r["group"] = r["duplicate_of"] if parent else r["uuid"]
+        r["trim"] = bool(parent)
+        out.append(r)
+    return out
+
+
+def clip_score(c: dict) -> float:
+    """Which video to look at first, before any analysis: a favorite or a deliberate trim, then a length that
+    already works as a post. A long video isn't better for being long."""
+    d = c["duration"] or 0
+    fit = 1.0 if 8 <= d <= 60 else 0.6 if 60 < d <= 180 else 0.4 if d > 180 else 0.3
+    return round(40 * bool(c["favorite"]) + 25 * (c["trim"] or bool(c["edited"])) + 35 * fit, 1)
+
+
+def clips_for(conn, show_id: int, position: int, act_count: int, role: str | None = None) -> tuple[list[dict], bool]:
+    """Videos to pull for this act, best first. (clips, split): split=False means the show's clips aren't assigned
+    to acts yet, so these are the night's unassigned clips and you pick the right ones. Never another act's clips,
+    and an opener or guest gets nothing unassigned: those are mostly the headliner's."""
+    videos = _videos(conn, show_id)
+    rows = [v for v in videos if v["act_position"] == position]
     split = True
-    if not rows and act_count > 1:
-        rows = conn.execute(f"SELECT {cols} {base} ORDER BY favorite DESC, duration DESC LIMIT ?",
-                            (show_id, config.ARCHIVE_CLIPS_PER_IDEA)).fetchall()
+    if not rows and act_count > 1 and role not in ("opener", "guest"):
+        rows = [v for v in videos if v["act_position"] is None]
         split = False
-    return [dict(r) for r in rows], split
+    rows.sort(key=lambda v: (-clip_score(v), v["taken_local"]))
+    best: dict[str, dict] = {}
+    for v in rows:  # one per trim/original group; the others stay one tap away
+        best.setdefault(v["group"], v)
+    return list(best.values())[:config.ARCHIVE_CLIPS_PER_IDEA], split
 
 
 def _clip_line(c: dict) -> str:
@@ -76,15 +104,23 @@ def _clip_line(c: dict) -> str:
     return f"{c['filename']} · {when:%b} {when.day}, {when.year} {clock} · {mins}:{secs:02d}{flags}"
 
 
+def _cutoff(today: date) -> str:
+    return datetime.combine(today - timedelta(days=config.ARCHIVE_REPEAT_DAYS), time(), TZ).astimezone(timezone.utc).isoformat()
+
+
 def _posted_recently(conn, today: date) -> set[str]:
-    """Artist keys in your posts (hashtags and titles) and archive ideas from the last ARCHIVE_REPEAT_DAYS."""
-    cutoff = datetime.combine(today - timedelta(days=config.ARCHIVE_REPEAT_DAYS), time(), TZ).astimezone(timezone.utc).isoformat()
-    text = " ".join(r["title"] for r in conn.execute("SELECT title FROM posts WHERE posted_at >= ?", (cutoff,)))
+    """Artist keys in your actual posts (hashtags and titles) from the last ARCHIVE_REPEAT_DAYS. Only posts:
+    an idea you were shown isn't a post."""
+    text = " ".join(r["title"] for r in conn.execute("SELECT title FROM posts WHERE posted_at >= ?", (_cutoff(today),)))
     keys = {listening.artist_key(t) for t in re.findall(r"#(\w+)", text)}
     keys |= {listening.artist_key(w) for w in re.split(r"[^\w$]+", text) if w}
-    for r in conn.execute("SELECT facts FROM alerts WHERE kind=? AND created_at >= ?", (KIND, cutoff)):
-        keys.add(listening.artist_key(json.loads(r["facts"]).get("artist")))
     return keys
+
+
+def _pitched_recently(conn, today: date) -> set[str]:
+    """Artists of archive ideas raised in the last ARCHIVE_REPEAT_DAYS: they rotate down, they aren't excluded."""
+    return {listening.artist_key(json.loads(r["facts"]).get("artist"))
+            for r in conn.execute("SELECT facts FROM alerts WHERE kind=? AND created_at >= ?", (KIND, _cutoff(today)))}
 
 
 # --- facts ---------------------------------------------------------------------------------------------------------
@@ -92,18 +128,18 @@ def _posted_recently(conn, today: date) -> set[str]:
 def _facts(conn, act: dict, fmt: str, acts: list[dict], today: date, **extra) -> dict:
     key = listening.artist_key(act["artist"])
     times = [a for a in acts if listening.artist_key(a["artist"]) == key]
-    clips, split = clips_for(conn, act["show_id"], act["position"], act["act_count"])
+    role = act["role"] if act["act_count"] > 1 else None
+    clips, split = clips_for(conn, act["show_id"], act["position"], act["act_count"], role)
     year = int(act["show_date"][:4])
     f = {
         "format": fmt, "artist": act["artist"], "show_id": act["show_id"], "show_date": act["show_date"],
         "date": fmt_date(act["show_date"]), "year": year, "venue": act["venue"], "city": act["city"],
-        "role": act["role"] if act["act_count"] > 1 else None,
+        "role": role,
         # whose night it was: for an opener or guest the headliner(s); for a joint show the other headliner(s)
         "headliners": [h for h in act["headliners"] if h != act["artist"]] or None,
         "tour": act["tour"], "setlistfm_url": act["setlistfm_url"],
-        "rating": act["rating"], "your_notes": act["notes"],
+        "rating": act["rating"],  # ranks ideas; never copy. The show's notes stay out of facts (they're private)
         "times_seen": len(times), "time_number": 1 + sum(1 for a in times if a["show_date"] < act["show_date"]),
-        "best_rated_of_times": bool(act["rating"]) and act["rating"] == max((a["rating"] or 0) for a in times),
         "artists_seen": len({listening.artist_key(a["artist"]) for a in acts}),
         "clips": clips, "clips_split_by_act": split,
         **extra,
@@ -115,9 +151,10 @@ def _ordinal(n: int) -> str:
     return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
-def captions(f: dict) -> list[dict]:
+def captions(f: dict, today: date | None = None) -> list[dict]:
     """Caption-on-clip options, lowercase like your posts. Each only uses facts it has. The first ones are yours."""
     a, y = f["artist"], f["year"]
+    today = today or datetime.now(TZ).date()
     out = []
 
     def add(key, text, why):
@@ -125,21 +162,21 @@ def captions(f: dict) -> list[dict]:
 
     if f["format"] == "archive_anniversary":
         n = f["years_ago"]
-        add("years_ago", f"{n} year{'s' if n != 1 else ''} ago today i was at {_billing(f)}", "anniversary")
+        day = date.fromisoformat(f["anniversary"])  # "today" only on the day itself, whenever the idea was raised
+        when = " today" if today == day else " this week" if abs((today - day).days) <= 7 else ""
+        add("years_ago", f"{n} year{'s' if n != 1 else ''} ago{when} i was at {_billing(f)}", "anniversary")
     if f["format"] == "archive_returning":
         up = f["upcoming"]
         add("debating", f"if you're debating tickets for {a}, this is what it looked like in {y}",
             "upcoming Philly date")
         add("coming_back", f"{a} is coming back to philly. here's {y}", "upcoming Philly date")
     add("throwback", f"throwback to {a}'s concert in {y}", "your caption")
-    add("reminiscing", f"who else is reminiscing about {a}'s tour in {y}", "your caption")
+    add("reminiscing", f"who else is reminiscing about {a}'s {'tour' if f.get('tour') else 'show'} in {y}",
+        "your caption")  # "tour" only when setlist.fm names one: a festival set or a one-off isn't a tour
     if f.get("tour"):
         add("tour", f"who else misses the {f['tour']}", "tour name from setlist.fm")
     if f.get("song") and f.get("song_confidence") == "confirmed":  # phase 2 (song ID)
         add("seen_song", f"can't believe i've seen {a} perform {f['song']}", "your caption")
-    # Your rating is for the night, so it speaks for the headliner (or the only act), never an opener
-    if f.get("rating") == 5 and f.get("best_rated_of_times") and f.get("role") not in ("opener", "guest"):
-        add("best", f"probably {a}'s best performance", "your caption; you rated this show 5/5")
     if f.get("times_seen", 1) > 1:
         add("nth_time", f"{_ordinal(f['time_number'])} time seeing {a} live", f"you've seen them {f['times_seen']} times")
     if f.get("role") == "opener":
@@ -154,8 +191,6 @@ def captions(f: dict) -> list[dict]:
     add("pcd", "the post concert depression from this one was ridiculous", "relatable")
     add("recording", "this is exactly why i refuse to stop recording at concerts", "relatable")
     add("pov", f"pov: it's {y} and you're at {a}", "relatable")
-    if f.get("your_notes"):
-        add("your_words", f["your_notes"], "your note on the show")
     return out
 
 
@@ -184,9 +219,7 @@ def hashtags(f: dict) -> list[str]:
 
 
 def tiktok_caption(f: dict) -> str:
-    """The post's description. Your own words if the show has notes; otherwise just the facts."""
-    if f.get("your_notes"):
-        return f["your_notes"]
+    """The post's description: just the facts. (The show's notes are private; they never become copy.)"""
     where = f" at {f['venue']}" if f.get("venue") else ""
     return f"{_billing(f)}{where}, {datetime.fromisoformat(f['show_date']):%B %Y}".lower()
 
@@ -265,15 +298,17 @@ def returning_ideas(conn, acts: list[dict], today: date) -> list[dict]:
 def throwback_idea(conn, acts: list[dict], today: date) -> dict | None:
     """Today's pick for when you're out of ideas: an act you haven't posted in ARCHIVE_REPEAT_DAYS, favoring
     your ratings and favorites, rotating day to day."""
-    recent = _posted_recently(conn, today)
+    recent, pitched = _posted_recently(conn, today), _pitched_recently(conn, today)
     best, best_score = None, -1.0
     for act in acts:
-        if listening.artist_key(act["artist"]) in recent:
+        key = listening.artist_key(act["artist"])
+        if key in recent:
             continue
-        favs = conn.execute("SELECT COUNT(*) FROM media WHERE show_id=? AND favorite=1 AND act_position IS ?",
-                            (act["show_id"], act["position"])).fetchone()[0]
+        # favorite videos of this act only: photos and exact copies don't count
+        favs = len({v["group"] for v in _videos(conn, act["show_id"]) if v["favorite"] and v["act_position"] == act["position"]})
         salt = int(hashlib.sha1(f"{today}:{act['show_id']}:{act['position']}".encode()).hexdigest()[:6], 16) % 100
         score = 10 * (act["rating"] or 3) + 3 * favs + (10 if act["role"] == "headliner" else 0) + salt / 10
+        score -= 12 if key in pitched else 0  # shown lately, not posted: lower, not gone
         if score <= best_score:
             continue
         f = _facts(conn, act, "archive_throwback", acts, today)

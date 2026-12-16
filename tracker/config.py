@@ -534,6 +534,7 @@ ARCHIVE_FESTIVAL_MIN_HOURS = 4         # ...and at least this many (a run with a
 ARCHIVE_LIST_MISMATCH_HOURS = 2        # ...and each night the list and footage can't pair up between festivals costs this
 ARCHIVE_TINY_SHOW = 2                  # a "show" with this many items or fewer is listed last as probably not a show
 ARCHIVE_DUPLICATE_SECONDS = 2          # a shorter video starting this close to a longer one is a trimmed copy
+ARCHIVE_EXACT_COPY_SECONDS = 0.5       # ...and if it's also this close in length, it's the same video twice
 ARCHIVE_MATCH_MILES = 25               # setlist.fm gives a venue's *city* coordinates, so this is generous
 ARCHIVE_MATCH_SHOWS_PER_RUN = 150      # 1-3 setlist.fm calls each, under its 1,440/day limit
 
@@ -543,3 +544,15 @@ ARCHIVE_ANNIVERSARY_LOOKAHEAD_DAYS = 7  # raise "N years ago today" this many da
 ARCHIVE_REPEAT_DAYS = 30               # the daily throwback skips artists you posted or were pitched this recently
 ARCHIVE_CLIPS_PER_IDEA = 5             # clips listed to pull from Photos
 ARCHIVE_ARTISTS_SEEN_HOOK_MIN = 25     # "i've seen N artists live" once N (confirmed acts) is worth saying
+
+# --- Post from Archive (tracker/clips.py): playable clips, picks, clean exports ---
+ARCHIVE_MEDIA_DIR = Path(os.getenv("ARCHIVE_MEDIA_DIR", ARCHIVE_DIR / "media"))  # sources, previews, exports (git-ignored)
+FFMPEG = os.getenv("FFMPEG", "ffmpeg")
+FFPROBE = os.getenv("FFPROBE", "ffprobe")
+ARCHIVE_FFMPEG_TIMEOUT = 300           # seconds before a preview or export is given up on
+ARCHIVE_PREVIEW_SHORT_SIDE = 540       # preview width for portrait footage (height for landscape)
+ARCHIVE_PICKS_PER_BATCH = 8            # cards a day (5-10); fewer if there aren't that many worth posting
+ARCHIVE_SKIP_DAYS = 7                  # a skipped moment stays out of picks this long
+ARCHIVE_WHOLE_CLIP_MAX_SECONDS = 60    # an unanalyzed video this short is suggested whole...
+ARCHIVE_UNANALYZED_RANGE_SECONDS = 20  # ...a longer one starts with this much, labelled unanalyzed
+ARCHIVE_EXPORT_MAX_SECONDS = 180       # the longest clip an export will cut

@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from . import (angles, archive_ideas, archive_review, config, context, db, discovery, drafts, health, instagram, listening, llm, manual_events,
+from . import (angles, archive_ideas, archive_review, clips, config, context, db, discovery, drafts, health, instagram, listening, llm, manual_events,
                music, news, opportunities, planner, posters, posts, publish, recaps, redraft, remote, scoring, search,
                trends, vinyl, watchlist)
 from .scoring import upcoming_events
@@ -669,6 +669,80 @@ def archive_skip(show_id: int, c=Depends(get_db)):
 def archive_unskip(show_id: int, c=Depends(get_db)):
     _archive_call(archive_review.unskip, c, show_id)
     return {"ok": True}
+
+
+# --- Post from Archive (clips.py): picks, previews, clean exports. Private like My shows: opaque ids only, every
+# file resolved server-side under the media folder, never a static directory, never in the snapshot. ---
+
+class ClipRange(BaseModel):
+    start_ms: int | None = None
+    end_ms: int | None = None
+
+
+class ClipAction(ClipRange):
+    action: str                  # viewed, saved, skipped, posted
+    overlay: str | None = None
+    description: str | None = None
+    post_url: str | None = None
+    request_key: str | None = None
+
+
+def _clip_call(fn, *args, **kwargs):
+    try:
+        return _archive_call(fn, *args, **kwargs)
+    except clips.MediaError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.get("/api/archive/picks")
+def archive_picks(view: str = "today", c=Depends(get_db)):
+    if view not in ("today", "saved"):
+        raise HTTPException(400, "view is today or saved")
+    return clips.picks(c, view=view)
+
+
+@app.post("/api/archive/picks/next")
+def archive_more_picks(c=Depends(get_db)):
+    return clips.more(c)
+
+
+@app.get("/api/archive/media/{rendition_id}/{kind}")
+def archive_media(rendition_id: int, kind: str, c=Depends(get_db)):
+    """The phone preview (range requests, so it seeks) or its poster frame."""
+    if kind not in ("preview", "poster"):
+        raise HTTPException(404)
+    path = clips.media_file(c, rendition_id, kind)
+    if path is None:
+        raise HTTPException(404, "not on this PC")
+    return FileResponse(path, media_type="video/mp4" if kind == "preview" else "image/jpeg",
+                        headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.post("/api/archive/moments/{moment_id}/export")
+def archive_export(moment_id: int, body: ClipRange, c=Depends(get_db)):
+    """Cut the clean clip (a few seconds; the same range again is instant). Downloading never marks it posted."""
+    return _clip_call(clips.export, c, moment_id, body.start_ms, body.end_ms)
+
+
+@app.get("/api/archive/exports/{export_id}")
+def archive_export_file(export_id: int, c=Depends(get_db)):
+    found = clips.export_file(c, export_id)
+    if found is None:
+        raise HTTPException(404, "export not found")
+    return FileResponse(found[0], media_type="video/mp4", filename=found[1],
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@app.post("/api/archive/moments/{moment_id}/feedback")
+def archive_feedback(moment_id: int, body: ClipAction, c=Depends(get_db)):
+    return _clip_call(clips.act, c, moment_id, body.action, start_ms=body.start_ms, end_ms=body.end_ms,
+                      overlay=body.overlay, description=body.description, post_url=body.post_url,
+                      request_key=body.request_key)
+
+
+@app.post("/api/archive/actions/{action_id}/undo")
+def archive_undo(action_id: int, c=Depends(get_db)):
+    return _clip_call(clips.undo, c, action_id)
 
 
 @app.get("/api/genres")

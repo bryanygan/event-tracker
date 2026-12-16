@@ -25,12 +25,12 @@ def conn():
     c.close()
 
 
-def night(conn, day, acts, rating=None, notes=None, n=4, venue="Union Transfer", roles=None):
+def night(conn, day, acts, rating=None, notes=None, n=4, venue="Union Transfer", roles=None, splits=None):
     """A confirmed night: n clips from 21:00 local, acts headliner first."""
     archive.ingest(conn, [clip(f"{day}-{i}", f"{day}T21:{i * 5:02d}:00-04:00", favorite=i == 2, duration=20 + i)
                           for i in range(n)], full_album=False)
     sid = conn.execute("SELECT id FROM shows WHERE show_date=?", (day,)).fetchone()["id"]
-    archive.confirm(conn, sid, artists=acts, venue=venue, rating=rating, notes=notes, roles=roles)
+    archive.confirm(conn, sid, artists=acts, venue=venue, rating=rating, notes=notes, roles=roles, splits=splits)
     return sid
 
 
@@ -45,22 +45,56 @@ def test_anniversary_a_few_days_ahead_with_your_captions(conn):
     f = idea["facts"]
     assert idea["key"] == f"archive:anniversary:{f['show_id']}:2026" and f["years_ago"] == 2
     assert idea["post_by"].startswith("2026-12-18")
-    texts = [c["text"] for c in ai.captions(f)]
+    texts = [c["text"] for c in ai.captions(f, date(2026, 12, 18))]
     assert texts[0] == "2 years ago today i was at Velvet Static"
+    # "today" only on the day: the idea shows up days early, and a draft written then can't say "today"
+    assert ai.captions(f, date(2026, 12, 15))[0]["text"] == "2 years ago this week i was at Velvet Static"
     assert "throwback to Velvet Static's concert in 2024" in texts
-    assert "who else is reminiscing about Velvet Static's tour in 2024" in texts
-    assert not any("best performance" in t for t in texts)  # rated 4, not 5
+    assert "who else is reminiscing about Velvet Static's show in 2024" in texts  # no tour on record
     assert f["clips"][0]["favorite"] == 1  # favorites first
 
 
-def test_best_performance_only_from_your_5_and_never_for_an_opener(conn):
-    night(conn, "2024-05-01", ["Velvet Static", "Moth Parade"], rating=5)
+def test_no_best_ever_from_a_rating_and_notes_stay_private(conn):
+    night(conn, "2024-05-01", ["Velvet Static", "Moth Parade"], rating=5, notes="private thought",
+          splits={"Moth Parade": "21:00", "Velvet Static": "21:10"})
     acts = ai.seen_acts(conn)
     head = ai._facts(conn, acts[0], "archive_throwback", acts, date(2026, 1, 1))
     opener = ai._facts(conn, acts[1], "archive_throwback", acts, date(2026, 1, 1))
-    assert "probably Velvet Static's best performance" in [c["text"] for c in ai.captions(head)]
-    assert not any("best performance" in c["text"] for c in ai.captions(opener))
+    for f in (head, opener):
+        texts = [c["text"] for c in ai.captions(f)] + [ai.tiktok_caption(f)]
+        assert not any("best" in t or "private thought" in t for t in texts)
+        assert "private thought" not in json.dumps(f)
     assert "i saw Moth Parade as an opener in 2024" in [c["text"] for c in ai.captions(opener)]
+
+
+def test_a_trim_stays_pickable_and_an_exact_copy_shows_once(conn):
+    night(conn, "2024-05-01", ["Velvet Static"], n=1)
+    base = "2024-05-01T22:00:00-04:00"
+    archive.ingest(conn, [clip("long", base, duration=180), clip("trim", base, duration=14),
+                          clip("copy", base, duration=180)], full_album=False)
+    sid = conn.execute("SELECT id FROM shows").fetchone()["id"]
+    archive.confirm(conn, sid, artists=["Velvet Static"], venue="Union Transfer")
+    clips, _ = ai.clips_for(conn, sid, 0, 1)
+    uuids = [c["uuid"] for c in clips]
+    assert "trim" in uuids  # the deliberate edit beats its longer original
+    assert uuids.count("long") + uuids.count("copy") == 0  # same group as the trim: one card, original one tap away
+    videos = {v["uuid"]: v for v in ai._videos(conn, sid)}
+    assert "trim" in videos and len({"long", "copy"} & set(videos)) == 1  # the exact copy is hidden, once
+    assert videos["trim"]["group"] in ("long", "copy")
+
+
+def test_an_opener_never_gets_the_headliners_footage(conn):
+    sid = night(conn, "2024-05-01", ["Velvet Static", "Moth Parade"], splits={"Velvet Static": "21:00"})
+    acts = ai.seen_acts(conn)
+    opener = ai._facts(conn, acts[1], "archive_throwback", acts, date(2026, 1, 1))
+    assert opener.get("clips", []) == [] and not ai._with_clips(opener)
+    # nothing split at all: the headliner may use the unassigned night (flagged), the opener still gets nothing
+    archive.confirm(conn, sid, artists=["Velvet Static", "Moth Parade"], venue="Union Transfer")
+    acts = ai.seen_acts(conn)
+    head = ai._facts(conn, acts[0], "archive_throwback", acts, date(2026, 1, 1))
+    opener = ai._facts(conn, acts[1], "archive_throwback", acts, date(2026, 1, 1))
+    assert head["clips"] and head["clips_split_by_act"] is False
+    assert not opener.get("clips")
 
 
 def test_returning_artist_brings_the_upcoming_date_from_the_listing(conn):
@@ -103,7 +137,7 @@ def test_a_joint_show_names_both_headliners(conn):
     assert [a["role"] for a in acts] == ["headliner", "headliner"]
     [idea] = [i for i in ai.ideas(conn, date(2026, 12, 15)) if i["facts"]["format"] == "archive_anniversary"]
     f = idea["facts"]
-    assert ai.captions(f)[0]["text"] == "2 years ago today i was at Velvet Static & Moth Parade"
+    assert ai.captions(f, date(2026, 12, 18))[0]["text"] == "2 years ago today i was at Velvet Static & Moth Parade"
     assert idea["title"].startswith("2 years since Velvet Static & Moth Parade")
     assert ai.hashtags(f)[:2] == ["#velvetstatic", "#mothparade"]
     second = ai._facts(conn, acts[1], "archive_throwback", acts, date(2026, 1, 1))
@@ -120,8 +154,16 @@ def test_throwback_skips_artists_you_posted_lately(conn):
     assert pick["facts"]["artist"] == "Moth Parade"
 
 
+def test_a_pitched_idea_is_not_a_post(conn):
+    night(conn, "2023-03-03", ["Velvet Static"], rating=5)
+    ai.refresh(conn, date(2026, 12, 14))  # pitched Velvet Static yesterday, never posted
+    assert ai._posted_recently(conn, date(2026, 12, 15)) == set()
+    pick = ai.throwback_idea(conn, ai.seen_acts(conn), date(2026, 12, 15))
+    assert pick["facts"]["artist"] == "Velvet Static"  # still eligible, just rotated down
+
+
 def test_a_draft_is_templated_from_the_caption_you_pick_and_passes_the_fact_check(conn):
-    night(conn, "2024-12-18", ["Velvet Static"], notes="crowd was insane during the encore")
+    night(conn, "2024-12-18", ["Velvet Static"], notes="private: crowd was insane during the encore")
     ai.refresh(conn, date(2026, 12, 15))
     alert = conn.execute("SELECT * FROM alerts WHERE kind='archive' AND key LIKE 'archive:anniversary%'").fetchone()
     facts = json.loads(alert["facts"])
@@ -129,7 +171,7 @@ def test_a_draft_is_templated_from_the_caption_you_pick_and_passes_the_fact_chec
     did = drafts.draft_alert(conn, alert["id"], angle="throwback")
     d = conn.execute("SELECT * FROM drafts WHERE id=?", (did,)).fetchone()
     assert d["model"] == "template" and d["hook"] == "throwback to Velvet Static's concert in 2024"
-    assert d["caption"] == "crowd was insane during the encore"  # your words, from the show's notes
+    assert d["caption"] == "velvet static at union transfer, december 2024"  # facts only: notes stay private
     assert "IMG_2024-12-18-2.MOV" in d["script"] and "#velvetstatic" in d["hashtags"].split()
     assert llm.check_facts({"hook": d["hook"], "script": "", "caption": d["caption"]}, facts) == []
 

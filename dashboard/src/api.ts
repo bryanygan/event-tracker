@@ -461,6 +461,27 @@ export type ShowSave = { acts: BillAct[]; venue: string | null; rating: number |
 export type ShowSaved = { acts: string[]; venue: string | null; assigned: number; unassigned: number
   ideas: { new_ideas?: number } & Record<string, unknown> }
 
+// Post from Archive (tracker/clips.py): a playable moment from your own footage, ranges in whole milliseconds.
+export type ClipLine = { key: string; text: string; why: string }
+export type ClipCard = {
+  moment_id: number; rendition_id: number; version: 'original' | 'edited'
+  preview_url: string; poster_url: string
+  duration_ms: number; start_ms: number; end_ms: number
+  analyzed: boolean; reason: string | null; evidence: string | null; stale: boolean
+  facts: { artist?: string; venue?: string; year?: number; role?: string; headliners?: string[]; bill?: string[] }
+  hdr: boolean; has_audio: boolean
+  alternatives: { id: number; uuid: string; version: string; duration_ms: number }[]
+  state: 'saved' | 'skipped' | 'posted' | null
+  saved: { start_ms: number; end_ms: number; overlay: string | null; description: string | null } | null
+  overlays: ClipLine[]; descriptions: string[]; hashtags: string[]
+}
+export type Picks = { day: string; view: 'today' | 'saved'; batch: number | null; cards: ClipCard[]; note: string | null }
+export type ClipActionKind = 'viewed' | 'saved' | 'skipped' | 'posted'
+export type ClipActionBody = { action: ClipActionKind; start_ms?: number; end_ms?: number; overlay?: string
+  description?: string; post_url?: string; request_key?: string }
+export type ClipActionRow = { id: number; moment_id: number; action: string; undone_at: string | null }
+export type ClipExport = { export_id: number; url: string; bytes: number; seconds: number }
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...init })
   if (!res.ok) {
@@ -557,6 +578,11 @@ const staticApi = {
   confirmShow: readOnly,
   skipShow: readOnly,
   unskipShow: readOnly,
+  picks: (_view: 'today' | 'saved' = 'today') => Promise.resolve<Picks>({ day: '', view: 'today', batch: null, cards: [], note: null }),
+  morePicks: readOnly,
+  exportClip: readOnly,
+  clipAction: readOnly,
+  undoClipAction: readOnly,
 }
 
 const liveApi = {
@@ -640,6 +666,13 @@ const liveApi = {
     req<ShowSaved>(`/api/archive/shows/${id}/confirm`, { method: 'POST', body: JSON.stringify(body) }),
   skipShow: (id: number) => req<{ ok: boolean }>(`/api/archive/shows/${id}/skip`, { method: 'POST' }),
   unskipShow: (id: number) => req<{ ok: boolean }>(`/api/archive/shows/${id}/unskip`, { method: 'POST' }),
+  picks: (view: 'today' | 'saved' = 'today') => req<Picks>(`/api/archive/picks?view=${view}`),
+  morePicks: () => req<Picks>('/api/archive/picks/next', { method: 'POST' }),
+  exportClip: (momentId: number, start_ms: number, end_ms: number) =>
+    req<ClipExport>(`/api/archive/moments/${momentId}/export`, { method: 'POST', body: JSON.stringify({ start_ms, end_ms }) }),
+  clipAction: (momentId: number, body: ClipActionBody) =>
+    req<ClipActionRow>(`/api/archive/moments/${momentId}/feedback`, { method: 'POST', body: JSON.stringify(body) }),
+  undoClipAction: (actionId: number) => req<ClipActionRow>(`/api/archive/actions/${actionId}/undo`, { method: 'POST' }),
 }
 
 export const api: typeof liveApi = STATIC ? { ...staticApi, publish: readOnly } : liveApi

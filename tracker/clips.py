@@ -1,0 +1,608 @@
+"""Post from Archive: your concert videos as playable picks, with captions and a clean clip to save.
+
+    add      register a video file (a Photos original, or its edit as rendered) for a media uuid: fingerprint it,
+             measure it with ffprobe, make a small preview and poster from that same file. Idempotent.
+    picks    today's batch: the best moments across every ready video, one per trim/original group, spread
+             over artists and shows. Stable for the day; "more" moves on to unseen ones.
+    export   cut the chosen range from the full-quality file: H.264/AAC (HEVC for HDR, which H.264 can't
+             carry), original sound and size, no metadata, no text burned in. Cached per range.
+    act      record what you did: viewed, saved, skipped, exported, posted, or undo. A download is never a post.
+
+Rules carried over from the archive: facts (artist, venue, year) come from confirmed shows only, and an artist is
+named only when the clip is assigned to that act. The show's notes never become copy. Nothing posts.
+
+Usage (from the project folder):
+    .venv\\Scripts\\python -m tracker.clips add <uuid> <file> [--version edited]
+    .venv\\Scripts\\python -m tracker.clips import <folder>      # a batch from the Mac (manifest.json inside)
+    .venv\\Scripts\\python -m tracker.clips status
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import sys
+from contextlib import closing
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from . import archive_ideas as ai, config, db, listening
+from .store import now_iso
+
+log = logging.getLogger(__name__)
+TZ = ZoneInfo(config.TIMEZONE)
+VERSIONS = ("original", "edited")
+ACTIONS = ("viewed", "saved", "skipped", "exported", "posted")
+
+
+class MediaError(Exception):
+    """A file ffmpeg/ffprobe can't use. The message is safe to show."""
+
+
+# --- files -------------------------------------------------------------------------------------------------------
+
+def root() -> Path:
+    return Path(config.ARCHIVE_MEDIA_DIR)
+
+
+def resolve(rel: str | None) -> Path | None:
+    """A stored relative path, only if it's inside the media folder and exists. Never a caller's path."""
+    if not rel:
+        return None
+    base = root().resolve()
+    path = (base / rel).resolve()
+    if not path.is_relative_to(base) or not path.is_file():
+        return None
+    return path
+
+
+def fingerprint(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _run(args: list[str]) -> subprocess.CompletedProcess:
+    try:
+        out = subprocess.run(args, capture_output=True, timeout=config.ARCHIVE_FFMPEG_TIMEOUT)
+    except FileNotFoundError:
+        raise MediaError(f"{Path(args[0]).name} isn't installed (set FFMPEG / FFPROBE in .env)")
+    except subprocess.TimeoutExpired:
+        raise MediaError("took too long")
+    if out.returncode:
+        log.warning("%s failed: %s", Path(args[0]).name, out.stderr.decode(errors="replace")[-800:])
+        raise MediaError("the video couldn't be read" if args[0] == config.FFPROBE else "ffmpeg failed")
+    return out
+
+
+def probe(path: Path) -> dict:
+    """Duration, displayed size, audio, HDR. Rotation is applied: a portrait iPhone video is taller than wide."""
+    out = _run([config.FFPROBE, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)])
+    body = json.loads(out.stdout)
+    video = next((s for s in body.get("streams", []) if s.get("codec_type") == "video"), None)
+    if video is None:
+        raise MediaError("no video stream")
+    seconds = float(body.get("format", {}).get("duration") or video.get("duration") or 0)
+    if seconds <= 0:
+        raise MediaError("no duration")
+    rotation = 0
+    for side in video.get("side_data_list", []) or []:
+        if "rotation" in side:
+            rotation = int(float(side["rotation"]))
+    rotation = rotation or int(float((video.get("tags") or {}).get("rotate", 0)))
+    w, h = int(video.get("width") or 0), int(video.get("height") or 0)
+    if abs(rotation) % 180 == 90:
+        w, h = h, w
+    return {"duration_ms": int(round(seconds * 1000)), "width": w, "height": h,
+            "has_audio": any(s.get("codec_type") == "audio" for s in body.get("streams", [])),
+            "hdr": video.get("color_transfer") in ("arib-std-b67", "smpte2084"),
+            "codec": video.get("codec_name")}
+
+
+def _short_side_scale() -> str:
+    n = config.ARCHIVE_PREVIEW_SHORT_SIDE
+    return f"scale='if(gt(iw,ih),-2,min({n},iw))':'if(gt(iw,ih),min({n},ih),-2)'"
+
+
+def _atomic(dest: Path, make) -> None:
+    """make(tmp) writes the file; it's renamed into place only once complete."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.stem + ".part" + dest.suffix)
+    try:
+        make(tmp)
+        os.replace(tmp, dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def make_preview(source: Path, dest: Path, info: dict) -> None:
+    """A small phone copy with sound. Same start and length as the source; no location or other metadata."""
+    audio = ["-c:a", "aac", "-b:a", "128k"] if info["has_audio"] else ["-an"]
+    _atomic(dest, lambda tmp: _run([config.FFMPEG, "-nostdin", "-y", "-i", str(source), "-map", "0:v:0",
+                                    *(["-map", "0:a:0"] if info["has_audio"] else []),
+                                    "-vf", _short_side_scale(), "-c:v", "libx264", "-preset", "veryfast",
+                                    "-crf", "28", "-pix_fmt", "yuv420p", *audio, "-map_metadata", "-1",
+                                    "-movflags", "+faststart", str(tmp)]))
+
+
+def make_poster(source: Path, dest: Path, info: dict) -> None:
+    at = min(1.0, info["duration_ms"] / 2000)
+    _atomic(dest, lambda tmp: _run([config.FFMPEG, "-nostdin", "-y", "-ss", f"{at:.3f}", "-i", str(source),
+                                    "-frames:v", "1", "-vf", _short_side_scale(), "-map_metadata", "-1",
+                                    "-q:v", "4", str(tmp)]))
+
+
+# --- add ---------------------------------------------------------------------------------------------------------
+
+def add(conn, uuid: str, path: Path | str, version: str = "original") -> dict:
+    """Register a file for a video in your album. Copies it under the media folder (named by fingerprint),
+    measures it, makes the preview and poster, and suggests a first moment. Re-adding the same file does
+    nothing; a different file (a new edit) replaces the rendition and retires its old moments."""
+    if version not in VERSIONS:
+        raise ValueError(f"version must be one of {VERSIONS}")
+    media = conn.execute("SELECT kind FROM media WHERE uuid=?", (uuid,)).fetchone()
+    if media is None or media["kind"] != "video":
+        raise LookupError(f"no video {uuid} in the archive (ingest the manifest first)")
+    path = Path(path)
+    if not path.is_file():
+        raise MediaError(f"no file at {path}")
+    fp = fingerprint(path)
+    old = conn.execute("SELECT * FROM renditions WHERE uuid=? AND version=?", (uuid, version)).fetchone()
+    if old and old["fingerprint"] == fp and resolve(old["source_path"]) and resolve(old["preview_path"]):
+        return {"rendition_id": old["id"], "changed": False}
+    # Slow work first, with no transaction open: copying, probing and encoding never hold the database.
+    rel_source = f"sources/{fp[:20]}{path.suffix.lower() or '.mov'}"
+    source = root() / rel_source
+    if not source.is_file():
+        _atomic(source, lambda tmp: shutil.copyfile(path, tmp))
+    info = probe(source)
+    rel_preview, rel_poster = f"previews/{fp[:20]}.mp4", f"previews/{fp[:20]}.jpg"
+    if not (root() / rel_preview).is_file():
+        make_preview(source, root() / rel_preview, info)
+    if not (root() / rel_poster).is_file():
+        make_poster(source, root() / rel_poster, info)
+    values = (fp, rel_source, rel_preview, rel_poster, info["duration_ms"], info["width"], info["height"],
+              int(info["has_audio"]), int(info["hdr"]))
+    if old:
+        conn.execute("""UPDATE renditions SET fingerprint=?, source_path=?, preview_path=?, poster_path=?,
+                        duration_ms=?, width=?, height=?, has_audio=?, hdr=? WHERE id=?""", (*values, old["id"]))
+        rid = old["id"]
+    else:
+        rid = conn.execute("""INSERT INTO renditions (fingerprint, source_path, preview_path, poster_path, duration_ms,
+                              width, height, has_audio, hdr, uuid, version, created_at)
+                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""", (*values, uuid, version, now_iso())).lastrowid
+    _suggest_whole(conn, rid, fp, info["duration_ms"])
+    conn.commit()
+    return {"rendition_id": rid, "changed": True, **info}
+
+
+def _suggest_whole(conn, rid: int, fp: str, duration_ms: int) -> None:
+    """The unanalyzed suggestion: a short clip whole, a long one from the start (labelled, you set the range)."""
+    whole = duration_ms <= config.ARCHIVE_WHOLE_CLIP_MAX_SECONDS * 1000
+    end = duration_ms if whole else config.ARCHIVE_UNANALYZED_RANGE_SECONDS * 1000
+    conn.execute("""INSERT OR IGNORE INTO moments (rendition_id, fingerprint, origin, start_ms, end_ms, reason, created_at)
+                    VALUES (?,?,?,?,?,?,?)""",
+                 (rid, fp, "whole", 0, end, "Short enough to post whole" if whole else
+                  "Not analyzed yet: starts at the beginning, set the range yourself", now_iso()))
+
+
+def import_folder(conn, folder: Path | str) -> dict:
+    """A batch from the Mac (scripts/mac/export_clips.py): manifest.json lists each file with its uuid, version and
+    sha256. A file that's missing or doesn't match its checksum is skipped (re-send it), the rest go in."""
+    folder = Path(folder)
+    body = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    done, failed = [], []
+    for item in body.get("items", []):
+        name = Path(item.get("file") or "").name  # a bare name inside this folder, nothing else
+        path = folder / name
+        try:
+            if not name or not path.is_file():
+                raise MediaError("file missing")
+            if item.get("sha256") and fingerprint(path) != item["sha256"]:
+                raise MediaError("checksum doesn't match (interrupted copy?)")
+            done.append(add(conn, item["uuid"], path, item.get("version", "original")) | {"uuid": item["uuid"]})
+        except (MediaError, LookupError, ValueError) as exc:
+            failed.append({"uuid": item.get("uuid"), "file": name, "error": str(exc)})
+    return {"added": [d for d in done if d["changed"]], "unchanged": sum(1 for d in done if not d["changed"]),
+            "failed": failed}
+
+
+# --- facts for a clip --------------------------------------------------------------------------------------------
+
+def _clip_facts(conn, uuid: str) -> dict:
+    """What's verified about this video: artist only if the clip is assigned to that act at a confirmed show,
+    venue and year only from a confirmed show. Uncertain facts are left out, with the night's bill to pick from."""
+    m = conn.execute("""SELECT m.show_id, m.act_position, m.taken_local, s.status, s.venue, s.city, s.show_date
+                        FROM media m LEFT JOIN shows s ON s.id = m.show_id WHERE m.uuid=?""", (uuid,)).fetchone()
+    if m is None or m["status"] != "confirmed":
+        return {"verified": False}
+    acts = [dict(r) for r in conn.execute("SELECT position, artist, role, tour FROM show_acts WHERE show_id=? "
+                                          "ORDER BY position", (m["show_id"],))]
+    for a in acts:
+        a["role"] = a["role"] or ("headliner" if a["position"] == 0 else "opener")
+    f = {"verified": True, "show_id": m["show_id"], "venue": m["venue"], "city": m["city"],
+         "show_date": m["show_date"], "year": int(m["show_date"][:4])}
+    act = next((a for a in acts if a["position"] == m["act_position"]), None)
+    if act is None and len(acts) == 1:
+        act = acts[0]
+    if act is None:
+        f["bill"] = [a["artist"] for a in acts]  # not split by act: which one is it? (fix it in My shows)
+        return f
+    headliners = [a["artist"] for a in acts if a["role"] == "headliner" and a["artist"] != act["artist"]]
+    f.update(artist=act["artist"], role=act["role"] if len(acts) > 1 else None, headliners=headliners or None,
+             tour=act["tour"])
+    return f
+
+
+def _copy(conn, f: dict) -> dict:
+    """On-screen text options, descriptions and hashtags. Templates only (no model): the same facts rules as the
+    archive ideas. Without a verified artist, generic lines that don't name anyone."""
+    if f.get("artist"):
+        acts = ai.seen_acts(conn)
+        key = listening.artist_key(f["artist"])
+        times = [a for a in acts if listening.artist_key(a["artist"]) == key]
+        facts = {"format": "archive_throwback", **{k: v for k, v in f.items() if v is not None},
+                 "times_seen": len(times) or 1,
+                 "time_number": 1 + sum(1 for a in times if a["show_date"] < f["show_date"]),
+                 "artists_seen": len({listening.artist_key(a["artist"]) for a in acts})}
+        overlays = [c for c in ai.captions(facts) if c["key"] != "throwback"]  # "throwback to..." is the description's job
+        where = f" at {f['venue']}" if f.get("venue") else ""
+        descriptions = [ai.tiktok_caption(facts), f"{ai._billing(facts)}{where}, {f['year']}".lower()]
+        return {"overlays": overlays, "descriptions": list(dict.fromkeys(descriptions)), "hashtags": ai.hashtags(facts)}
+    year = f.get("year")
+    overlays = [{"key": "forget", "text": "sometimes i forget i actually experienced this", "why": "relatable"},
+                {"key": "two_am", "text": "i need to stop watching my old concert videos at 2am", "why": "relatable"},
+                {"key": "recording", "text": "this is exactly why i refuse to stop recording at concerts",
+                 "why": "relatable"},
+                {"key": "pcd", "text": "the post concert depression from this one was ridiculous", "why": "relatable"}]
+    descriptions = [f"from the camera roll, {year}" if year else "from the camera roll"]
+    tags = ["#concerts", *(["#philly"] if (f.get("city") or "").lower() == "philadelphia" else []), "#fyp"]
+    return {"overlays": overlays, "descriptions": descriptions, "hashtags": tags}
+
+
+# --- picks -------------------------------------------------------------------------------------------------------
+
+def _active(conn, action: str, since: str | None = None) -> dict[int, dict]:
+    """moment_id -> latest not-undone action of this kind."""
+    sql = "SELECT * FROM clip_actions WHERE action=? AND undone_at IS NULL"
+    args: list = [action]
+    if since:
+        sql += " AND created_at >= ?"
+        args.append(since)
+    return {r["moment_id"]: dict(r) for r in conn.execute(sql + " ORDER BY id", args)}
+
+
+def _candidates(conn, today: date) -> list[dict]:
+    """Every current moment of every ready, active video, with what the picker needs."""
+    rows = [dict(r) for r in conn.execute(
+        """SELECT mo.*, r.uuid, r.version, r.duration_ms, r.poster_path, r.preview_path, r.source_path, r.hdr,
+                  me.favorite, me.edited, me.duplicate_of, me.show_id, me.cloud_only, me.duration AS media_duration
+           FROM moments mo JOIN renditions r ON r.id = mo.rendition_id AND r.fingerprint = mo.fingerprint
+           JOIN media me ON me.uuid = r.uuid
+           WHERE me.removed = 0 AND me.kind = 'video'""")]
+    analyzed = {r["rendition_id"] for r in rows if r["origin"] != "whole"}
+    rows = [r for r in rows if r["origin"] != "whole" or r["rendition_id"] not in analyzed]
+    durations = {r["uuid"]: r["duration"] for r in conn.execute("SELECT uuid, duration FROM media")}
+    for r in rows:
+        parent = r["duplicate_of"]
+        exact = parent in durations and abs((durations[parent] or 0) - (r["media_duration"] or 0)) \
+            < config.ARCHIVE_EXACT_COPY_SECONDS
+        r["exact_copy"] = exact
+        r["group"] = parent if parent in durations else r["uuid"]
+    return [r for r in rows if not r["exact_copy"]]
+
+
+def _score(r: dict, viewed_recently: int) -> float:
+    """The brief's first-pass standalone score out of 100. Unanalyzed moments get neutral quality, nudged by the
+    same prior as the idea clips (favorite, deliberate trim, a postable length)."""
+    q = json.loads(r["quality"]) if r["quality"] else None
+    if q:
+        parts = {k: max(0, min(10, q.get(k, 5))) / 10 for k in ("moment", "audio", "visual", "opening",
+                                                                "caption_potential")}
+    else:
+        prior = ai.clip_score({"duration": r["duration_ms"] / 1000, "favorite": r["favorite"],
+                               "trim": bool(r["duplicate_of"]), "edited": r["edited"] or r["version"] == "edited"}) / 100
+        parts = dict.fromkeys(("moment", "audio", "visual", "opening", "caption_potential"), 0.5)
+        parts["moment"] = prior
+    fresh = max(0.0, 1 - 0.34 * viewed_recently)
+    score = (25 * parts["moment"] + 20 * parts["audio"] + 15 * parts["visual"] + 15 * parts["opening"]
+             + 10 * parts["caption_potential"] + 10 * fresh + 5 * bool(r["favorite"]))
+    deliberate = bool(r["duplicate_of"]) or r["version"] == "edited" or bool(r["edited"])
+    return round(score + (0.5 if deliberate else 0), 2)
+
+
+def _eligible(conn, today: date) -> list[dict]:
+    now = datetime.now(timezone.utc)
+    posted_uuids = {r["uuid"] for r in conn.execute(
+        """SELECT DISTINCT r.uuid FROM clip_actions a JOIN moments mo ON mo.id = a.moment_id
+           JOIN renditions r ON r.id = mo.rendition_id WHERE a.action='posted' AND a.undone_at IS NULL""")}
+    skipped = _active(conn, "skipped", (now - timedelta(days=config.ARCHIVE_SKIP_DAYS)).isoformat())
+    views: dict[int, int] = {}
+    for r in conn.execute("SELECT moment_id, COUNT(*) n FROM clip_actions WHERE action='viewed' AND created_at >= ? "
+                          "GROUP BY moment_id", ((now - timedelta(days=3)).isoformat(),)):
+        views[r["moment_id"]] = r["n"]
+    out = []
+    for r in _candidates(conn, today):
+        if r["uuid"] in posted_uuids or r["id"] in skipped:
+            continue
+        r["score"] = _score(r, views.get(r["id"], 0))
+        out.append(r)
+    out.sort(key=lambda r: (-r["score"], r["id"]))
+    return out
+
+
+def _choose(conn, pool: list[dict], n: int) -> list[dict]:
+    """Best first, one per trim/original group; first pass one per artist and show, then fill."""
+    facts = {}
+    for r in pool:
+        facts[r["id"]] = _clip_facts(conn, r["uuid"])
+    chosen, groups = [], set()
+    for strict in (True, False):
+        artists, shows = set(), set()
+        for c in chosen:
+            artists.add(listening.artist_key(facts[c["id"]].get("artist") or f"show{c['show_id']}"))
+            shows.add(c["show_id"])
+        for r in pool:
+            if len(chosen) >= n:
+                break
+            if r["group"] in groups or r in chosen:
+                continue
+            artist = listening.artist_key(facts[r["id"]].get("artist") or f"show{r['show_id']}")
+            if strict and (artist in artists or (r["show_id"] in shows and r["show_id"] is not None)):
+                continue
+            chosen.append(r)
+            groups.add(r["group"])
+            artists.add(artist)
+            shows.add(r["show_id"])
+    return chosen
+
+
+def _batch_size() -> int:
+    return max(5, min(10, config.ARCHIVE_PICKS_PER_BATCH))
+
+
+def _today() -> date:
+    return datetime.now(TZ).date()
+
+
+def _make_batch(conn, day: date, batch: int) -> None:
+    """The next batch: unseen moments from trim/original groups not already shown today."""
+    shown = {r["moment_id"] for r in conn.execute("SELECT moment_id FROM clip_picks WHERE day=?", (day.isoformat(),))}
+    pool = _eligible(conn, day)
+    seen_groups = {r["group"] for r in pool if r["id"] in shown}
+    pool = [r for r in pool if r["id"] not in shown and r["group"] not in seen_groups]
+    chosen = _choose(conn, pool, _batch_size())
+    for rank, r in enumerate(chosen):
+        conn.execute("INSERT INTO clip_picks (day, batch, rank, moment_id, created_at) VALUES (?,?,?,?,?)",
+                     (day.isoformat(), batch, rank, r["id"], now_iso()))
+    conn.commit()
+
+
+def _card(conn, moment_id: int) -> dict | None:
+    r = conn.execute("""SELECT mo.*, r.uuid, r.version, r.duration_ms, r.hdr, r.has_audio, r.fingerprint AS rfp,
+                               me.cloud_only, me.duplicate_of, me.taken_local
+                        FROM moments mo JOIN renditions r ON r.id = mo.rendition_id
+                        JOIN media me ON me.uuid = r.uuid WHERE mo.id=?""", (moment_id,)).fetchone()
+    if r is None:
+        return None
+    f = _clip_facts(conn, r["uuid"])
+    saved = _active(conn, "saved").get(moment_id)
+    state = next((a for a in ("posted", "skipped", "saved") if moment_id in _active(conn, a)), None)
+    group = [x["uuid"] for x in conn.execute(
+        "SELECT uuid FROM media WHERE removed=0 AND kind='video' AND (uuid=? OR duplicate_of=? OR uuid=?)",
+        (r["duplicate_of"] or r["uuid"], r["duplicate_of"] or r["uuid"], r["uuid"]))]
+    others = [dict(x) for x in conn.execute(
+        f"SELECT id, uuid, version, duration_ms FROM renditions WHERE uuid IN ({','.join('?' * len(group))}) "
+        "AND id != ?", (*group, r["rendition_id"]))] if group else []
+    copy = _copy(conn, f)
+    return {
+        "moment_id": r["id"], "rendition_id": r["rendition_id"], "version": r["version"],
+        "preview_url": f"/api/archive/media/{r['rendition_id']}/preview",
+        "poster_url": f"/api/archive/media/{r['rendition_id']}/poster",
+        "duration_ms": r["duration_ms"], "start_ms": r["start_ms"], "end_ms": r["end_ms"],
+        "analyzed": r["origin"] != "whole", "reason": r["reason"], "evidence": r["evidence"],
+        "stale": r["fingerprint"] != r["rfp"],
+        "facts": {k: f.get(k) for k in ("artist", "venue", "year", "role", "headliners", "bill") if f.get(k)},
+        "hdr": bool(r["hdr"]), "has_audio": bool(r["has_audio"]),
+        "alternatives": others,
+        "state": state, "saved": saved and {k: saved[k] for k in ("start_ms", "end_ms", "overlay", "description")},
+        **copy,
+    }
+
+
+def picks(conn, day: date | None = None, view: str = "today") -> dict:
+    """Today's batch (made on first ask, then the same all day), or your saved picks."""
+    day = day or _today()
+    if view == "saved":
+        ids = list(_active(conn, "saved"))
+        cards = [c for c in (_card(conn, i) for i in reversed(ids)) if c and c["state"] == "saved"]
+        return {"day": day.isoformat(), "view": "saved", "batch": None, "cards": cards,
+                "note": None if cards else "Nothing saved yet. Tap Save for later on a pick to keep it here."}
+    batch = conn.execute("SELECT MAX(batch) b FROM clip_picks WHERE day=?", (day.isoformat(),)).fetchone()["b"]
+    if batch is None:
+        batch = 1
+        _make_batch(conn, day, batch)
+    ids = [r["moment_id"] for r in conn.execute("SELECT moment_id FROM clip_picks WHERE day=? AND batch=? ORDER BY rank",
+                                                (day.isoformat(), batch))]
+    cards = [c for c in (_card(conn, i) for i in ids) if c]
+    return {"day": day.isoformat(), "view": "today", "batch": batch, "cards": cards, "note": _note(conn, cards)}
+
+
+def _note(conn, cards: list[dict]) -> str | None:
+    if not conn.execute("SELECT 1 FROM renditions LIMIT 1").fetchone():
+        return ("No videos are ready yet. Export a few from the Mac (scripts/mac/export_clips.py) and import them "
+                "on the PC with `python -m tracker.clips import`. Your shows are still in My shows.")
+    if not cards:
+        return "No fresh picks left. Try Saved, or come back tomorrow."
+    if len(cards) < _batch_size():
+        ready = conn.execute("SELECT COUNT(DISTINCT uuid) FROM renditions").fetchone()[0]
+        if ready < _batch_size() * 2:
+            return (f"Only {len(cards)} to show: {ready} video{'s' if ready != 1 else ''} imported so far. "
+                    "Export more from the Mac for fuller batches.")
+        return f"Only {len(cards)} worth showing right now: the rest are posted, skipped or already shown today."
+    return None
+
+
+def more(conn, day: date | None = None) -> dict:
+    """The next batch of unseen moments. Saved picks keep their state; an empty pool says so."""
+    day = day or _today()
+    batch = (conn.execute("SELECT MAX(batch) b FROM clip_picks WHERE day=?", (day.isoformat(),)).fetchone()["b"] or 0) + 1
+    _make_batch(conn, day, batch)
+    out = picks(conn, day)
+    if not out["cards"] or out["batch"] != batch:
+        out["note"] = "That's every fresh pick for now. Try Saved, or come back tomorrow."
+    return out
+
+
+# --- actions -----------------------------------------------------------------------------------------------------
+
+def _range(conn, moment_id: int, start_ms, end_ms) -> tuple[dict, int, int]:
+    r = conn.execute("""SELECT mo.id, mo.start_ms, mo.end_ms, r.id AS rid, r.duration_ms, r.fingerprint, mo.fingerprint AS mfp
+                        FROM moments mo JOIN renditions r ON r.id = mo.rendition_id WHERE mo.id=?""",
+                     (moment_id,)).fetchone()
+    if r is None:
+        raise LookupError("no such moment")
+    if r["fingerprint"] != r["mfp"]:
+        raise ValueError("this video was edited since: its old range no longer lines up")
+    s = r["start_ms"] if start_ms is None else start_ms
+    e = r["end_ms"] if end_ms is None else end_ms
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in (s, e)):
+        raise ValueError("start and end are whole milliseconds")
+    if not 0 <= s < e <= r["duration_ms"]:
+        raise ValueError(f"range must be inside the video (0-{r['duration_ms']} ms)")
+    if e - s < 500:
+        raise ValueError("a clip needs at least half a second")
+    if e - s > config.ARCHIVE_EXPORT_MAX_SECONDS * 1000:
+        raise ValueError(f"a clip can be at most {config.ARCHIVE_EXPORT_MAX_SECONDS} seconds")
+    return dict(r), s, e
+
+
+def act(conn, moment_id: int, action: str, *, start_ms: int | None = None, end_ms: int | None = None,
+        overlay: str | None = None, description: str | None = None, post_url: str | None = None,
+        request_key: str | None = None) -> dict:
+    """Record one action. A repeated request_key returns the first result instead of a second row."""
+    if action not in ACTIONS or action == "exported":
+        raise ValueError(f"action must be one of viewed, saved, skipped, posted")
+    if request_key:
+        old = conn.execute("SELECT * FROM clip_actions WHERE request_key=?", (request_key,)).fetchone()
+        if old:
+            return dict(old)
+    s = e = None
+    if action in ("saved", "posted"):
+        _, s, e = _range(conn, moment_id, start_ms, end_ms)
+    elif not conn.execute("SELECT 1 FROM moments WHERE id=?", (moment_id,)).fetchone():
+        raise LookupError("no such moment")
+    if action == "saved":  # one saved state per moment: the newest range and copy
+        conn.execute("UPDATE clip_actions SET undone_at=? WHERE moment_id=? AND action='saved' AND undone_at IS NULL",
+                     (now_iso(), moment_id))
+    cur = conn.execute("""INSERT INTO clip_actions (moment_id, action, start_ms, end_ms, overlay, description, post_url,
+                          request_key, created_at) VALUES (?,?,?,?,?,?,?,?,?)""",
+                       (moment_id, action, s, e, (overlay or "")[:500] or None, (description or "")[:2200] or None,
+                        (post_url or "")[:500] or None, request_key, now_iso()))
+    conn.commit()
+    return dict(conn.execute("SELECT * FROM clip_actions WHERE id=?", (cur.lastrowid,)).fetchone())
+
+
+def undo(conn, action_id: int) -> dict:
+    row = conn.execute("SELECT * FROM clip_actions WHERE id=?", (action_id,)).fetchone()
+    if row is None:
+        raise LookupError("no such action")
+    if row["undone_at"] is None:
+        conn.execute("UPDATE clip_actions SET undone_at=? WHERE id=?", (now_iso(), action_id))
+        conn.commit()
+    return dict(conn.execute("SELECT * FROM clip_actions WHERE id=?", (action_id,)).fetchone())
+
+
+# --- export ------------------------------------------------------------------------------------------------------
+
+def export(conn, moment_id: int, start_ms: int | None = None, end_ms: int | None = None) -> dict:
+    """The clean clip for this range, cut from the full-quality file. Made once per range, then reused.
+    Accurate start (re-encoded, not keyframe-snapped), original sound and size, no metadata, no overlay."""
+    r, s, e = _range(conn, moment_id, start_ms, end_ms)
+    rend = conn.execute("SELECT * FROM renditions WHERE id=?", (r["rid"],)).fetchone()
+    done = conn.execute("SELECT * FROM clip_exports WHERE rendition_id=? AND start_ms=? AND end_ms=?",
+                        (rend["id"], s, e)).fetchone()
+    if done is None or resolve(done["path"]) is None:
+        source = resolve(rend["source_path"])
+        if source is None:
+            raise MediaError("the full-quality file isn't on this PC: export it from the Mac again")
+        rel = f"exports/{rend['fingerprint'][:20]}_{s}_{e}.mp4"
+        video = (["-c:v", "libx265", "-tag:v", "hvc1", "-crf", "20", "-preset", "fast", "-pix_fmt", "yuv420p10le"]
+                 if rend["hdr"] else
+                 ["-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p", "-profile:v", "high"])
+        audio = ["-c:a", "aac", "-b:a", "192k"] if rend["has_audio"] else ["-an"]
+        _atomic(root() / rel, lambda tmp: _run([
+            config.FFMPEG, "-nostdin", "-y", "-ss", f"{s / 1000:.3f}", "-i", str(source), "-t", f"{(e - s) / 1000:.3f}",
+            "-map", "0:v:0", *(["-map", "0:a:0"] if rend["has_audio"] else []), *video, *audio,
+            "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", str(tmp)]))
+        size = (root() / rel).stat().st_size
+        conn.execute("""INSERT INTO clip_exports (rendition_id, start_ms, end_ms, path, bytes, created_at)
+                        VALUES (?,?,?,?,?,?) ON CONFLICT (rendition_id, start_ms, end_ms)
+                        DO UPDATE SET path=excluded.path, bytes=excluded.bytes""",
+                     (rend["id"], s, e, rel, size, now_iso()))
+        done = conn.execute("SELECT * FROM clip_exports WHERE rendition_id=? AND start_ms=? AND end_ms=?",
+                            (rend["id"], s, e)).fetchone()
+    conn.execute("INSERT INTO clip_actions (moment_id, action, start_ms, end_ms, created_at) VALUES (?,?,?,?,?)",
+                 (moment_id, "exported", s, e, now_iso()))
+    conn.commit()
+    return {"export_id": done["id"], "url": f"/api/archive/exports/{done['id']}", "bytes": done["bytes"],
+            "seconds": round((e - s) / 1000, 1)}
+
+
+def export_file(conn, export_id: int) -> tuple[Path, str] | None:
+    """(file, download name) for a finished export."""
+    row = conn.execute("""SELECT x.*, r.uuid FROM clip_exports x JOIN renditions r ON r.id = x.rendition_id
+                          WHERE x.id=?""", (export_id,)).fetchone()
+    path = resolve(row["path"]) if row else None
+    if path is None:
+        return None
+    f = _clip_facts(conn, row["uuid"])
+    label = " ".join(str(x) for x in (f.get("artist") or "concert", f.get("year") or "") if x)
+    label = re.sub(r"[^\w .&-]+", "", label).strip() or "concert"
+    return path, f"{label} {row['start_ms'] // 1000}-{row['end_ms'] // 1000}s.mp4"
+
+
+def media_file(conn, rendition_id: int, kind: str) -> Path | None:
+    col = {"preview": "preview_path", "poster": "poster_path"}[kind]
+    row = conn.execute(f"SELECT {col} AS p FROM renditions WHERE id=?", (rendition_id,)).fetchone()
+    return resolve(row["p"]) if row else None
+
+
+# --- CLI ---------------------------------------------------------------------------------------------------------
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("add", help="register one video file")
+    p.add_argument("uuid")
+    p.add_argument("file")
+    p.add_argument("--version", default="original", choices=VERSIONS)
+    p = sub.add_parser("import", help="register a folder exported by scripts/mac/export_clips.py")
+    p.add_argument("folder")
+    sub.add_parser("status", help="what's ready")
+    args = ap.parse_args(argv)
+    logging.basicConfig(level=logging.WARNING)
+    with closing(db.connect()) as conn:
+        try:
+            if args.cmd == "add":
+                print(json.dumps(add(conn, args.uuid, args.file, args.version), indent=1))
+            elif args.cmd == "import":
+                print(json.dumps(import_folder(conn, args.folder), indent=1))
+            else:
+                n = conn.execute("SELECT COUNT(*) n, COALESCE(SUM(duration_ms), 0) ms FROM renditions").fetchone()
+                m = conn.execute("SELECT COUNT(*) FROM moments").fetchone()[0]
+                print(f"{n['n']} videos ready ({n['ms'] / 60000:.1f} min), {m} moments. Media folder: {root()}")
+        except (MediaError, LookupError, ValueError) as exc:
+            sys.exit(f"error: {exc}")
+
+
+if __name__ == "__main__":
+    main()

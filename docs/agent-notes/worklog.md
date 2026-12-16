@@ -367,3 +367,15 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   live checkout switched to `feature/concert-archive` (DB backed up to `data/tracker.pre-archive.db`, dashboard
   rebuilt, API task restarted), the archive ingested and matched there, TikTok export imported (161 posts).
   Mac → PC over Tailscale + Windows OpenSSH (key auth, firewall limited to the tailnet). Nothing confirmed yet.
+
+## 2026-12-16
+
+- New direction from the user's handoff brief: clip-first "Post from Archive". Selection fixes in
+  `archive_ideas.py` (trims kept, scored before the cut, no wrong-artist fallback, pitches aren't posts, notes
+  private, "today" only on the day, no "best performance", "tour" only when known). New `tracker/clips.py`
+  (renditions, moments, daily picks, actions with undo, ffmpeg previews/exports), 7 API routes, Post from Archive
+  tab. Demo on a synthetic 65 s portrait video in a scratch DB at phone width: it plays on open, loops
+  24.5-40.2 s, the saved clip is 15.70 s, H.264/AAC 720x1280, no location tag, first frame = source at 24.5 s;
+  Posted + Undo recorded. 13 new tests; full suite 501 passed, the same 3 failures as `main`. Not yet: the Mac
+  export script, ffmpeg on the PC, iCloud/edited retrieval, iPhone timing, analysis.
+

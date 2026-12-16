@@ -621,6 +621,75 @@ CREATE TABLE IF NOT EXISTS media (
 );
 CREATE INDEX IF NOT EXISTS idx_media_taken ON media(taken_at);
 CREATE INDEX IF NOT EXISTS idx_media_show ON media(show_id);
+
+-- Post from Archive (tracker/clips.py). Video bytes live under ARCHIVE_MEDIA_DIR, never in here.
+-- A rendition is one exact file of a video: Photos' original, or its edit as rendered (an edit has its own
+-- timeline). Its preview is made from that file, so preview, ranges and exports all share one timeline.
+CREATE TABLE IF NOT EXISTS renditions (
+    id INTEGER PRIMARY KEY,
+    uuid TEXT NOT NULL,             -- media.uuid
+    version TEXT NOT NULL,          -- original, edited
+    fingerprint TEXT NOT NULL,      -- sha256 of the source file: a new edit gets a new one
+    source_path TEXT NOT NULL,      -- relative to ARCHIVE_MEDIA_DIR: the full-quality file exports are cut from
+    preview_path TEXT,              -- small H.264 copy for the phone, same timeline, no location metadata
+    poster_path TEXT,
+    duration_ms INTEGER NOT NULL,   -- measured by ffprobe
+    width INTEGER, height INTEGER,  -- as displayed (rotation applied)
+    has_audio INTEGER NOT NULL DEFAULT 1,
+    hdr INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    UNIQUE (uuid, version)
+);
+
+-- A stretch of a rendition worth posting. origin: whole (an unanalyzed clip, suggested whole or from the start),
+-- or the analysis that found it. Stale once the rendition's fingerprint changes.
+CREATE TABLE IF NOT EXISTS moments (
+    id INTEGER PRIMARY KEY,
+    rendition_id INTEGER NOT NULL REFERENCES renditions(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    reason TEXT, evidence TEXT,
+    tags TEXT, uses TEXT, quality TEXT, issues TEXT,  -- JSON
+    created_at TEXT NOT NULL,
+    UNIQUE (rendition_id, fingerprint, origin, start_ms, end_ms)
+);
+
+-- The day's cards, so a refresh shows the same batch and "More picks" moves on.
+CREATE TABLE IF NOT EXISTS clip_picks (
+    day TEXT NOT NULL,
+    batch INTEGER NOT NULL,
+    rank INTEGER NOT NULL,
+    moment_id INTEGER NOT NULL REFERENCES moments(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (day, batch, rank)
+);
+
+-- What you did with a moment: viewed, saved (for later), skipped, exported (downloaded), posted.
+-- Each is separate: a download is never a post. Undo sets undone_at; nothing is deleted.
+CREATE TABLE IF NOT EXISTS clip_actions (
+    id INTEGER PRIMARY KEY,
+    moment_id INTEGER NOT NULL REFERENCES moments(id) ON DELETE CASCADE,
+    action TEXT NOT NULL,
+    start_ms INTEGER, end_ms INTEGER,
+    overlay TEXT, description TEXT, post_url TEXT,
+    request_key TEXT UNIQUE,        -- the phone's id for the tap: a repeated tap is the same action
+    created_at TEXT NOT NULL,
+    undone_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_clip_actions_moment ON clip_actions(moment_id);
+
+CREATE TABLE IF NOT EXISTS clip_exports (
+    id INTEGER PRIMARY KEY,
+    rendition_id INTEGER NOT NULL REFERENCES renditions(id) ON DELETE CASCADE,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    path TEXT NOT NULL,             -- relative to ARCHIVE_MEDIA_DIR
+    bytes INTEGER,
+    created_at TEXT NOT NULL,
+    UNIQUE (rendition_id, start_ms, end_ms)
+);
 """
 
 
