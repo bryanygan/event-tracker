@@ -453,7 +453,18 @@ def _card(conn, moment_id: int) -> dict | None:
     others_r = [dict(x) for x in conn.execute(
         f"SELECT id, uuid, version, duration_ms FROM renditions WHERE uuid IN ({','.join('?' * len(group))}) "
         "AND id != ?", (*group, r["rendition_id"]))] if group else []
+    from . import songid  # (imports clips)
+    song = songid.song_for(conn, r["rendition_id"])
+    if song and song["status"] == "confirmed" and f.get("artist") and \
+            listening.artist_key(song["act"] or "") == listening.artist_key(f["artist"]):
+        f = {**f, "song": song["title"]}  # named only once you confirmed it, and only for that act's clip
     copy = _copy(conn, f, seed=r["id"], duration_ms=r["duration_ms"])
+    from . import clip_writer  # lines written from what happens in this clip: extra, listed first
+    written = clip_writer.cached(conn, r["id"], f) if r["origin"] == "gemini" else None
+    if written:
+        copy["overlays"] = [{"key": f"clip_{i}", "text": o["text"], "why": f"this clip · {o['angle']}"}
+                            for i, o in enumerate(written["overlays"])] + copy["overlays"]
+        copy["descriptions"] = list(dict.fromkeys(written["descriptions"] + copy["descriptions"]))
     # the recording's other analysed moments: one tap sets the range (a long song often has two or three)
     others = [dict(x) for x in conn.execute(
         """SELECT id, start_ms, end_ms, reason FROM moments WHERE rendition_id=? AND fingerprint=? AND origin = ?
@@ -465,8 +476,9 @@ def _card(conn, moment_id: int) -> dict | None:
         "duration_ms": r["duration_ms"], "start_ms": r["start_ms"], "end_ms": r["end_ms"],
         "analyzed": r["origin"] != "whole", "reason": r["reason"], "evidence": r["evidence"],
         "stale": r["fingerprint"] != r["rfp"],
-        "facts": {k: f.get(k) for k in ("artist", "venue", "year", "role", "headliners", "bill", "artist_source")
+        "facts": {k: f.get(k) for k in ("artist", "venue", "year", "role", "headliners", "bill", "artist_source", "song")
                   if f.get(k)},
+        "song": song and {k: song[k] for k in ("title", "act", "on_setlist", "status")},
         "hdr": bool(r["hdr"]), "has_audio": bool(r["has_audio"]),
         "alternatives": others_r,
         "other_moments": others,
@@ -579,6 +591,28 @@ def undo(conn, action_id: int) -> dict:
     return dict(conn.execute("SELECT * FROM clip_actions WHERE id=?", (action_id,)).fetchone())
 
 
+def decide_song(conn, moment_id: int, confirm: bool) -> dict:
+    """Your yes/no to the card's "is this {song}?". Returns the updated card."""
+    from . import songid
+    row = conn.execute("SELECT rendition_id FROM moments WHERE id=?", (moment_id,)).fetchone()
+    if row is None:
+        raise LookupError("no such moment")
+    songid.decide(conn, row["rendition_id"], confirm)
+    _rewrite(conn, moment_id)
+    return _card(conn, moment_id)
+
+
+def _rewrite(conn, moment_id: int) -> None:
+    """New facts (artist named, song confirmed): write this clip's extra lines again. Never blocks the change."""
+    from . import analysis, clip_writer, gemini
+    if not gemini.key():
+        return
+    try:
+        clip_writer.write(conn, moment_id)
+    except (ValueError, gemini.GeminiError, analysis.BudgetExceeded) as exc:
+        log.info("clip lines not rewritten: %s", exc)
+
+
 def assign_act(conn, moment_id: int, artist: str | None) -> dict:
     """You say which act this clip is (one of that night's bill), or None for "not sure". Kept by name on the video,
     so it survives My shows reordering the bill; returns the card with its new facts and captions."""
@@ -599,6 +633,7 @@ def assign_act(conn, moment_id: int, artist: str | None) -> dict:
         conn.execute("UPDATE media SET act_artist=?, act_position=? WHERE uuid=?",
                      (hit["artist"], hit["position"], r["uuid"]))
     conn.commit()
+    _rewrite(conn, moment_id)
     return _card(conn, moment_id)
 
 

@@ -51,7 +51,11 @@ PREFERENCE = (GEMINI, LOCAL, "fixture")
 
 
 def spent(conn, provider: str = GEMINI) -> float:
-    return conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM analyses WHERE provider=?", (provider,)).fetchone()[0]
+    """All-time paid spend: video analysis, plus the caption writing calls (clip_writer.py) for Gemini."""
+    total = conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM analyses WHERE provider=?", (provider,)).fetchone()[0]
+    if provider == GEMINI:
+        total += conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM moment_copy").fetchone()[0]
+    return total
 
 
 # --- the contract -----------------------------------------------------------------------------------------------

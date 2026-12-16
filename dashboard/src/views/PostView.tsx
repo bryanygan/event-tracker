@@ -142,6 +142,14 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
     if (video.current && !full) video.current.currentTime = start / 1000
   }
 
+  const decideSong = async (confirm: boolean) => {
+    try {
+      const next = await api.decideClipSong(c.moment_id, confirm)
+      setCard(next)
+      setE({ ...e, overlay: 0, description: 0 })
+      say({ text: confirm ? `Saved: ${c.song?.title}. Captions can name it now` : 'Okay, the song stays unnamed' })
+    } catch (err) { say({ text: (err as Error).message }) }
+  }
   const setArtist = async (artist: string | null) => {
     try {
       const next = await api.setClipArtist(c.moment_id, artist)
@@ -205,7 +213,9 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
             <span className="small muted">{f.artist ? 'Who is this?' : 'Who is this? Tap to name the artist on this clip'}</span>
             <div className="chips">
               {f.bill.map((a) => (
-                <button key={a} className={a === f.artist ? 'chip on' : 'chip'} onClick={() => setArtist(a)}>{a}</button>
+                <button key={a} className={a === f.artist ? 'chip on' : 'chip'} onClick={() => setArtist(a)}>
+                  {a}{c.song?.act === a && c.song.status !== 'rejected' ? ' ♪' : ''}
+                </button>
               ))}
               <button className="chip" onClick={() => setArtist(null)}>Not sure</button>
             </div>
@@ -216,6 +226,19 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
         )}
         <p className="small">{c.analyzed ? c.reason : <><span className="pill">unanalyzed</span> {c.reason}</>}</p>
 
+        {c.song && c.song.status === 'suggested' && (
+          <div className="who">
+            <span className="small">Sounds like <strong>{c.song.title}</strong>{c.song.act ? ` (${c.song.act})` : ''}
+              {c.song.on_setlist ? ', on that night\'s setlist' : ''}. Is it?</span>
+            <div className="chips">
+              <button className="chip" onClick={() => decideSong(true)}>Yes</button>
+              <button className="chip" onClick={() => decideSong(false)}>No</button>
+            </div>
+          </div>
+        )}
+        {c.song && c.song.status === 'confirmed' && (
+          <p className="small">♪ {c.song.title} <button className="link small" onClick={() => decideSong(false)}>not it?</button></p>
+        )}
         {c.other_moments.length > 0 && (
           <div className="chips moments">
             <span className="small muted">Moments in this recording:</span>

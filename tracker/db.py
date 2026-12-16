@@ -674,6 +674,35 @@ CREATE TABLE IF NOT EXISTS analyses (
     UNIQUE (rendition_id, fingerprint, provider, version)
 );
 
+-- Song ID for a rendition (tracker/songid.py): what Shazam heard, checked against that night's setlist and bill.
+-- A song is only named in copy once you confirm it (status confirmed). One row per rendition version, so a
+-- "nothing recognised" is cached too (title NULL).
+CREATE TABLE IF NOT EXISTS clip_songs (
+    rendition_id INTEGER NOT NULL REFERENCES renditions(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL,
+    title TEXT, artist TEXT,        -- as Shazam has them (title spelled as the setlist has it when it's there)
+    act TEXT,                       -- the act on that night's bill it belongs to, if any
+    on_setlist INTEGER NOT NULL DEFAULT 0,
+    hits INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL,           -- none (nothing usable), suggested, confirmed, rejected
+    provider TEXT NOT NULL,         -- shazamio
+    checked_at TEXT NOT NULL,
+    PRIMARY KEY (rendition_id, fingerprint)
+);
+
+-- Extra on-screen lines and descriptions written from what a video model saw in this moment (clip_writer.py).
+-- Cached per moment and per the facts they were written from: a new artist or confirmed song writes them again.
+CREATE TABLE IF NOT EXISTS moment_copy (
+    moment_id INTEGER NOT NULL REFERENCES moments(id) ON DELETE CASCADE,
+    facts_hash TEXT NOT NULL,
+    model TEXT NOT NULL, prompt_version INTEGER NOT NULL,
+    overlays TEXT NOT NULL,         -- JSON [{text, angle}], each passed the fact check
+    descriptions TEXT NOT NULL,     -- JSON [text]
+    dropped INTEGER NOT NULL DEFAULT 0,   -- lines the fact check removed
+    cost_usd REAL, created_at TEXT NOT NULL,
+    PRIMARY KEY (moment_id, facts_hash, prompt_version)
+);
+
 CREATE TABLE IF NOT EXISTS clip_picks (
     day TEXT NOT NULL,
     batch INTEGER NOT NULL,

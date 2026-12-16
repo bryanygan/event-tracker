@@ -749,6 +749,15 @@ def archive_feedback(moment_id: int, body: ClipAction, c=Depends(get_db)):
                       request_key=body.request_key)
 
 
+class ClipSong(BaseModel):
+    confirm: bool                # yes: the card's suggested song is right (captions may name it); no: it isn't
+
+
+@app.post("/api/archive/moments/{moment_id}/song")
+def archive_clip_song(moment_id: int, body: ClipSong, c=Depends(get_db)):
+    return _clip_call(clips.decide_song, c, moment_id, body.confirm)
+
+
 class ClipArtist(BaseModel):
     artist: str | None = None    # one of that night's acts; null = "not sure"
 

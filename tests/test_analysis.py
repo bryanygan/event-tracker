@@ -154,3 +154,84 @@ def test_gemini_is_budgeted_cached_preferred_and_never_sees_the_original(conn, t
     assert ids[1] not in by_rend                                  # rejected by the video model: sits out
     assert by_rend[ids[0]]["reason"] == "singalong" and by_rend[ids[0]]["other_moments"] == []  # replaces audio-only
     assert ids[2] in by_rend and by_rend[ids[2]]["analyzed"]      # not reached: keeps its audio moments
+
+
+def test_song_id_only_suggests_what_agrees_with_the_night():
+    from tracker import songid
+    bill = [{"artist": "Velvet Static", "songs": ["Glass Hour", "Night Swim"]}, {"artist": "Moth Parade", "songs": []}]
+    # a fan re-upload of the song under someone else's name, twice, loses to the real one once
+    v = songid.judge([("Someone Else", "Glass Hour Remix Leak"), ("Someone Else", "Glass Hour Remix Leak"),
+                      ("Velvet Static", "glass hour (live)")], bill)
+    assert v == {"title": "Glass Hour", "artist": "Velvet Static", "act": "Velvet Static", "on_setlist": True, "hits": 1}
+    # no setlist for the act, but the artist is on the bill (credited with someone): a suggestion, not on the list
+    v = songid.judge([("Moth Parade & Friend", "Low Tide")], bill)
+    assert v["act"] == "Moth Parade" and not v["on_setlist"]
+    assert songid.judge([("House DJ", "Interval Song")], bill) == {}  # the speakers between sets
+
+
+@needs_ffmpeg
+def test_a_song_is_named_only_after_you_confirm_it_and_confirming_names_the_artist(conn, tmp_path):
+    from tracker import songid
+    src = make_video(tmp_path / "v.mov", 9)
+    archive.ingest(conn, [item("v", "2024-05-01T21:30:00-04:00", 9)])
+    sid = conn.execute("SELECT id FROM shows").fetchone()["id"]
+    archive.confirm(conn, sid, artists=["Velvet Static", "Moth Parade"], venue="Union Transfer")
+    rid = clips.add(conn, "v", src)["rendition_id"]
+    conn.execute("""INSERT INTO clip_songs (rendition_id, fingerprint, title, artist, act, on_setlist, hits, tries, status,
+                    provider, checked_at) SELECT id, fingerprint, 'Glass Hour', 'Velvet Static', 'Velvet Static', 1, 2, 3,
+                    'suggested', 'shazamio', 'now' FROM renditions WHERE id=?""", (rid,))
+    [card] = clips.picks(conn, DAY)["cards"]
+    assert card["song"]["status"] == "suggested" and "song" not in card["facts"]
+    assert not any("Glass Hour" in o["text"] for o in card["overlays"]) and "artist" not in card["facts"]
+    card = clips.decide_song(conn, card["moment_id"], True)
+    assert card["facts"]["artist"] == "Velvet Static" and card["facts"]["song"] == "Glass Hour"
+    assert any("Glass Hour" in o["text"] for o in card["overlays"]) and "Glass Hour" in card["descriptions"][0]
+    assert "Glass Hour" not in json.dumps(clips.decide_song(conn, card["moment_id"], False)["overlays"])
+
+
+@needs_ffmpeg
+def test_clip_lines_are_extra_checked_and_cached_per_facts(conn, tmp_path, monkeypatch):
+    from tracker import clip_writer, gemini
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    asked = []
+
+    class Fake:
+        def __init__(self, prompt):
+            self.prompt = prompt
+
+        def json(self):
+            return {"usageMetadata": {"promptTokenCount": 800, "candidatesTokenCount": 200},
+                    "candidates": [{"content": {"parts": [{"text": json.dumps({"overlays": [
+                        {"text": "the countdown before this drop", "angle": "observational"},
+                        {"text": "best show of my life", "angle": "fan"},                 # banned claim
+                        {"text": "when glass hour came on", "angle": "fan"},             # song not confirmed
+                        {"text": "3 rows from the stage at 9pm", "angle": "fan"},         # numbers not in facts
+                        {"text": "the lights did all the talking", "angle": "funny"}],
+                        "descriptions": ["the countdown into the drop 😭"]})}]}}]}
+
+    def fake_call(method, url, json=None, **kw):
+        asked.append(json["contents"][0]["parts"][0]["text"])
+        return Fake(asked[-1])
+    monkeypatch.setattr(gemini, "_call", fake_call)
+    src = make_video(tmp_path / "v.mov", 9)
+    archive.ingest(conn, [item("v", "2024-05-01T21:30:00-04:00", 9)])
+    sid = conn.execute("SELECT id FROM shows").fetchone()["id"]
+    archive.confirm(conn, sid, artists=["Velvet Static", "Moth Parade"], venue="Union Transfer")
+    conn.execute("UPDATE show_acts SET songs=? WHERE artist='Velvet Static'", (json.dumps(["Glass Hour"]),))
+    rid = clips.add(conn, "v", src)["rendition_id"]
+    conn.execute("""INSERT INTO moments (rendition_id, fingerprint, origin, start_ms, end_ms, reason, evidence, tags, uses,
+                    quality, issues, created_at) SELECT id, fingerprint, 'gemini', 1000, 8000, 'drop',
+                    'The artist shouts ''Philly, you sold out tonight!'' and counts down into the drop', '["drop"]',
+                    '["standalone"]', '{"moment": 9}', '[]', 'now' FROM renditions WHERE id=?""", (rid,))
+    mid = conn.execute("SELECT id FROM moments WHERE origin='gemini'").fetchone()["id"]
+    out = clip_writer.write(conn, mid)
+    assert [o["text"] for o in out["overlays"]] == ["the countdown before this drop", "the lights did all the talking"]
+    assert out["dropped"] == 3 and out["cost_usd"] > 0
+    moment = asked[0].split("MOMENT")[1].split("CREATOR")[0]
+    assert "sold out" not in moment.lower() and "Philly, you" not in moment and "counts down" in moment  # no quoted speech
+    assert clip_writer.write(conn, mid)["cached"] and len(asked) == 1
+    card = clips._card(conn, mid)
+    assert card["overlays"][0]["text"] == "the countdown before this drop" and card["overlays"][0]["why"].startswith("this clip")
+    assert len(card["overlays"]) > 5  # the template lines are still all there
+    clips.assign_act(conn, mid, "Velvet Static")  # new facts: written again
+    assert len(asked) == 2 and "Velvet Static" in asked[1]

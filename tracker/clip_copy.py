@@ -73,6 +73,14 @@ def overlays(f: dict) -> list[dict]:
             add("night_videos", "funny", f"i took {f['night_videos']} videos at this {a} show. here's one")
         if f.get("long"):
             add("couldnt_stop", "relatable", f"i couldn't stop filming during this one")
+        if f.get("song"):  # only ever a song you confirmed on the card
+            s = f["song"]
+            add("song_live", "facts", f"{a} performing {s} live")
+            add("song_year", "nostalgic", f"{s} live, {y}")
+            add("song_heard", "fan", f"if you've only heard {s} on headphones, this is it live")
+            add("song_sound_on", "understated", f"{s}. sound on")
+            if v:
+                add("song_venue", "facts", f"{s} at {v}")
         if f.get("upcoming"):
             add("debating", "fan", f"if you're debating tickets for {a}, this is what it looked like in {y}")
             add("coming_back", "fan", f"{a} is coming back to philly. here's {y}")
@@ -112,6 +120,10 @@ def descriptions(f: dict) -> list[str]:
             out.append(f"from my camera roll: {a}, {when}")
         if v:
             out.append(f"{a} at {v} 🎶")
+        if f.get("song"):
+            out.insert(0, f"{a} - {f['song']} (live{' at ' + v if v else ''}, {y})")
+            if philly:
+                out.append(f"{a} performing {f['song']} in philly")
         if f.get("long"):
             out.append(f"couldn't put my phone down during this {a} song")
         if f.get("role") == "opener" and f.get("headliners"):
@@ -150,6 +162,8 @@ def lead_with_new_angle(cards: list[dict]) -> None:
     used_text: set[str] = set()
     for c in cards:
         ov = c.get("overlays") or []
+        if ov and ov[0]["key"].startswith("clip_"):  # written from this clip: it leads as it is
+            continue
         for i, o in enumerate(ov):
             if o["why"] not in used_angles and _norm(o["text"]) not in used_text:
                 ov.insert(0, ov.pop(i))

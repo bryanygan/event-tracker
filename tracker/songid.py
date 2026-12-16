@@ -1,0 +1,182 @@
+"""Song ID for Post from Archive: which song a clip is, so captions can name it once you confirm.
+
+ShazamIO (an unofficial client for Shazam's public recognition; free, may break if Shazam changes it) hears up to
+three 12-second, audio-only, metadata-free snippets per video: the middle of each analysed moment, else spread
+over the recording. Its answer only becomes a suggestion if it agrees with that night: the song is on an act's
+setlist.fm setlist, or the artist is on the bill. Anything else (a fan re-upload of the same song under another
+name, a song from the speakers between sets) is dropped. A suggestion is named in copy only after you confirm it
+on the card, which keeps the archive's rule: no song is stated from a guess.
+
+    .venv\\Scripts\\python -m tracker.songid run --all
+    .venv\\Scripts\\python -m tracker.songid run --rendition 12
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import re
+import tempfile
+import unicodedata
+from collections import Counter
+from contextlib import closing
+from pathlib import Path
+
+from . import clips, config, db, listening
+from .store import now_iso
+
+log = logging.getLogger(__name__)
+PROVIDER = "shazamio"
+SNIPPET_SECONDS = 12
+
+
+def norm(s: str | None) -> str:
+    s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
+    s = re.sub(r"\(.*?\)|\[.*?\]|\bfeat\..*|\bft\..*|\bwith .*", "", s)
+    return re.sub(r"[^a-z0-9]", "", s)
+
+
+def _snippet_starts(conn, r) -> list[float]:
+    """Seconds to start each snippet: the middle of the best analysis's moments, else 20/50/80 % through."""
+    d = r["duration_ms"] / 1000
+    moments = conn.execute("""SELECT start_ms, end_ms, origin FROM moments WHERE rendition_id=? AND fingerprint=?
+                              AND origin != 'whole' ORDER BY CASE origin WHEN 'gemini' THEN 0 ELSE 1 END, start_ms""",
+                           (r["id"], r["fingerprint"])).fetchall()
+    if moments:
+        best = moments[0]["origin"]
+        mids = [(m["start_ms"] + m["end_ms"]) / 2000 for m in moments if m["origin"] == best][:3]
+    else:
+        mids = [d * f for f in (0.2, 0.5, 0.8)] if d > 2 * SNIPPET_SECONDS else [d / 2]
+    return sorted({round(max(0.0, min(d - SNIPPET_SECONDS, m - SNIPPET_SECONDS / 2)), 1) for m in mids})
+
+
+def _bill(conn, uuid: str) -> list[dict]:
+    rows = conn.execute("""SELECT a.artist, a.songs FROM media m JOIN shows s ON s.id = m.show_id AND s.status='confirmed'
+                           JOIN show_acts a ON a.show_id = s.id WHERE m.uuid=?""", (uuid,)).fetchall()
+    return [{"artist": r["artist"], "songs": json.loads(r["songs"] or "[]")} for r in rows]
+
+
+def judge(hits: list[tuple[str, str]], bill: list[dict]) -> dict:
+    """The answer from Shazam's hits [(artist, title)]: the most common hit that agrees with the night."""
+    songs = {norm(s): (a["artist"], s) for a in bill for s in a["songs"]}
+    acts = {listening.artist_key(a["artist"]): a["artist"] for a in bill}
+
+    def act_for(artist: str) -> str | None:
+        k = listening.artist_key(artist)
+        if k in acts:
+            return acts[k]
+        return next((name for key, name in acts.items() if key and key in k), None)  # "A & B" credits
+
+    best = None
+    for (artist, title), n in Counter(hits).most_common():
+        on_list = norm(title) in songs
+        act = songs[norm(title)][0] if on_list else act_for(artist)
+        if not on_list and act is None:
+            continue  # disagrees with the night: a re-upload, the house music, someone else
+        best = {"title": songs[norm(title)][1] if on_list else title, "artist": artist, "act": act,
+                "on_setlist": on_list, "hits": n}
+        break
+    return best or {}
+
+
+async def _recognise(paths: list[Path]) -> list[tuple[str, str] | None]:
+    from shazamio import Shazam  # optional dependency: only needed when song ID runs
+    shazam, out = Shazam(), []
+    for p in paths:
+        try:
+            t = (await shazam.recognize(str(p))).get("track") or {}
+            out.append((t.get("subtitle") or "", t.get("title") or "") if t.get("title") else None)
+        except Exception as exc:  # network, rate limit, format change: this snippet only
+            log.warning("shazam: %s", type(exc).__name__)
+            out.append(None)
+        await asyncio.sleep(1.5)  # be gentle with a free service
+    return out
+
+
+def run(conn, rendition_id: int, force: bool = False) -> dict:
+    r = conn.execute("SELECT * FROM renditions WHERE id=?", (rendition_id,)).fetchone()
+    if r is None:
+        raise LookupError("no such rendition")
+    done = conn.execute("SELECT * FROM clip_songs WHERE rendition_id=? AND fingerprint=?",
+                        (rendition_id, r["fingerprint"])).fetchone()
+    if done and not force:
+        return {"cached": True, "status": done["status"], "title": done["title"]}
+    if done and done["status"] in ("confirmed", "rejected"):
+        return {"cached": True, "status": done["status"], "title": done["title"]}  # your answer stands
+    src = clips.resolve(r["source_path"])
+    if src is None or not r["has_audio"]:
+        raise clips.MediaError("no source audio")
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = []
+        for i, start in enumerate(_snippet_starts(conn, r)):
+            p = Path(tmp) / f"s{i}.wav"  # audio only, mono, no metadata
+            clips._run([config.FFMPEG, "-nostdin", "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", str(SNIPPET_SECONDS),
+                        "-i", str(src), "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-map_metadata", "-1", str(p)])
+            paths.append(p)
+        heard = asyncio.run(_recognise(paths))
+    hits = [h for h in heard if h]
+    verdict = judge(hits, _bill(conn, r["uuid"]))
+    conn.execute("""INSERT INTO clip_songs (rendition_id, fingerprint, title, artist, act, on_setlist, hits, tries,
+                                            status, provider, checked_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT (rendition_id, fingerprint) DO UPDATE SET title=excluded.title, artist=excluded.artist,
+                      act=excluded.act, on_setlist=excluded.on_setlist, hits=excluded.hits, tries=excluded.tries,
+                      status=excluded.status, checked_at=excluded.checked_at""",
+                 (rendition_id, r["fingerprint"], verdict.get("title"), verdict.get("artist"), verdict.get("act"),
+                  int(verdict.get("on_setlist", False)), verdict.get("hits", 0), len(heard),
+                  "suggested" if verdict else "none", PROVIDER, now_iso()))
+    conn.commit()
+    return {"cached": False, "status": "suggested" if verdict else "none", "heard": len(hits), "of": len(heard),
+            **verdict}
+
+
+def song_for(conn, rendition_id: int) -> dict | None:
+    r = conn.execute("""SELECT s.* FROM clip_songs s JOIN renditions r ON r.id = s.rendition_id
+                        AND r.fingerprint = s.fingerprint WHERE s.rendition_id=? AND s.title IS NOT NULL""",
+                     (rendition_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def decide(conn, rendition_id: int, confirm: bool) -> dict:
+    """Your answer to "is this {song}?". Confirming also says who's in the clip if the card didn't know."""
+    s = song_for(conn, rendition_id)
+    if s is None:
+        raise LookupError("no song suggestion for this video")
+    conn.execute("UPDATE clip_songs SET status=? WHERE rendition_id=? AND fingerprint=?",
+                 ("confirmed" if confirm else "rejected", rendition_id, s["fingerprint"]))
+    if confirm and s["act"]:  # the clip had no artist yet: the confirmed song's act is it
+        uuid = conn.execute("SELECT uuid FROM renditions WHERE id=?", (rendition_id,)).fetchone()["uuid"]
+        pos = conn.execute("""SELECT a.position FROM media m JOIN show_acts a ON a.show_id = m.show_id AND a.artist = ?
+                              WHERE m.uuid=? AND m.act_position IS NULL""", (s["act"], uuid)).fetchone()
+        if pos:
+            conn.execute("UPDATE media SET act_artist=?, act_position=? WHERE uuid=?", (s["act"], pos["position"], uuid))
+    conn.commit()
+    return {**s, "status": "confirmed" if confirm else "rejected"}
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("run")
+    p.add_argument("--rendition", type=int)
+    p.add_argument("--all", action="store_true")
+    p.add_argument("--force", action="store_true", help="ask again (your confirmed/rejected answers stay)")
+    args = ap.parse_args(argv)
+    logging.basicConfig(level=logging.WARNING)
+    with closing(db.connect()) as conn:
+        ids = [args.rendition] if args.rendition else [r["id"] for r in conn.execute("SELECT id FROM renditions ORDER BY id")]
+        tally = Counter()
+        for rid in ids:
+            try:
+                res = run(conn, rid, args.force)
+            except (clips.MediaError, LookupError) as exc:
+                print(rid, "skipped:", exc)
+                continue
+            tally[res["status"]] += 1
+            if not res.get("cached"):
+                print(rid, res["status"], res.get("title") or "", f"({res.get('heard')}/{res.get('of')} snippets)")
+        print(dict(tally))
+
+
+if __name__ == "__main__":
+    main()
