@@ -10,12 +10,15 @@ Two private files in data/archive/ (git-ignored: they're your real history):
 The list has no dates, so it's lined up by order. Festivals are the anchors: a festival in year Y with d days lands
 on d nights in a row in Y. Between two anchors, the list's nights and your footage's nights pair up in order. When
 the counts match, every night gets exactly one block. When they don't (a night with no footage, footage of a night
-missing from the list), a night gets the few blocks it could be, and setlist.fm or you settle it.
+missing from the list), setlist.fm settles what it can: a night whose nearby setlists name an act from one block
+is pinned to that block, and the nights around it pair up in order again. A night still unsettled gets the few blocks
+it could be, and you pick.
 
 These are suggestions only, like setlist.fm's candidates. Nothing is confirmed until you confirm it.
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -222,19 +225,66 @@ def align(blocks: list[Block], nights: list) -> dict[int, Guess]:
     segments.append((blocks[b_pos:], nights[n_pos:]))
 
     for seg_blocks, seg_nights in segments:
-        if not seg_blocks:
-            continue
-        slack = len(seg_blocks) - len(seg_nights)
-        for j, night in enumerate(seg_nights):
-            lo, hi = (j, j + slack) if slack >= 0 else (max(0, j + slack), min(j, len(seg_blocks) - 1))
-            choices = seg_blocks[lo:hi + 1]
-            if choices:
-                out[night["id"]] = Guess(choices, exact=slack == 0)
+        _pair(seg_blocks, seg_nights, out)
     return out
 
 
+def _candidate_keys(night) -> set[str]:
+    """Artist keys of every setlist.fm setlist near this night (archive.match), empty before matching."""
+    raw = night["candidates"] if "candidates" in night.keys() else None
+    try:
+        venues = json.loads(raw) if raw else []
+    except (TypeError, ValueError):
+        return set()
+    return {artist_key(a["artist"]) for v in venues for a in v.get("acts", []) if a.get("artist")}
+
+
+def _evidence_chain(seg_blocks: list[Block], seg_nights: list) -> list[tuple[int, int]]:
+    """The longest in-order chain of (night, block) pairs where setlist.fm puts one of the block's acts near that
+    night. Ties go to the chain closest to the straight in-order pairing."""
+    keys = [{artist_key(a) for a in b.acts} for b in seg_blocks]
+    pairs = [(j, k) for j, n in enumerate(seg_nights) if (ck := _candidate_keys(n))
+             for k in range(len(seg_blocks)) if ck & keys[k]]
+    if not pairs:
+        return []
+    ratio = len(seg_blocks) / max(1, len(seg_nights))
+    best: list[tuple[int, float, list]] = []   # per pair: (chain length, -drift, chain)
+    for i, (j, k) in enumerate(pairs):
+        drift = abs(k - j * ratio)
+        top = (1, -drift, [(j, k)])
+        for (pj, pk), (n, d, chain) in zip(pairs[:i], best):
+            if pj < j and pk < k and (n + 1, d - drift) > top[:2]:
+                top = (n + 1, d - drift, chain + [(j, k)])
+        best.append(top)
+    return max(best, key=lambda t: t[:2])[2]
+
+
+def _pair(seg_blocks: list[Block], seg_nights: list, out: dict[int, Guess]) -> None:
+    """Pair a stretch of list nights with footage nights. setlist.fm agreeing with a block pins that night, and
+    splits the stretch; each piece then pairs in order."""
+    chain = _evidence_chain(seg_blocks, seg_nights)
+    b_pos = n_pos = 0
+    for j, k in chain + [(len(seg_nights), len(seg_blocks))]:
+        _pair_in_order(seg_blocks[b_pos:k], seg_nights[n_pos:j], out)
+        if j < len(seg_nights):
+            out[seg_nights[j]["id"]] = Guess([seg_blocks[k]], exact=True)
+        b_pos, n_pos = k + 1, j + 1
+
+
+def _pair_in_order(seg_blocks: list[Block], seg_nights: list, out: dict[int, Guess]) -> None:
+    if not seg_blocks:
+        return
+    slack = len(seg_blocks) - len(seg_nights)
+    for j, night in enumerate(seg_nights):
+        lo, hi = (j, j + slack) if slack >= 0 else (max(0, j + slack), min(j, len(seg_blocks) - 1))
+        choices = seg_blocks[lo:hi + 1]
+        if choices:
+            out[night["id"]] = Guess(choices, exact=slack == 0)
+
+
 def nights(conn) -> list:
-    return conn.execute("SELECT id, show_date, media_count, starts_at, ends_at FROM shows WHERE status != 'not_a_show' "
+    return conn.execute("SELECT id, show_date, media_count, starts_at, ends_at, candidates FROM shows "
+                        "WHERE status != 'not_a_show' "
                         "AND media_count > ? ORDER BY show_date, starts_at", (config.ARCHIVE_TINY_SHOW,)).fetchall()
 
 

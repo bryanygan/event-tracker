@@ -81,6 +81,35 @@ def test_festival_anchors_on_its_long_days_and_the_rest_pairs_in_order(files):
     assert g[5].exact and g[5].blocks[0].number == 4
 
 
+def with_setlists(n, *artists):
+    n["candidates"] = json.dumps([{"venue": "V", "acts": [{"artist": a} for a in artists]}])
+    return n
+
+
+def test_setlistfm_pins_a_night_and_the_rest_pair_around_it():
+    blocks = [al.Block(i, acts) for i, acts in enumerate([["Alpha"], ["Bravo"], ["Charlie"], ["Delta"]], 1)]
+    # 4 list nights, 4 footage nights, but one list night (Bravo) has no footage and one footage night isn't listed
+    nights = [night(1, "2024-01-01", 2),
+              with_setlists(night(2, "2024-02-01", 2), "CHARLIE", "Someone Elsewhere"),
+              night(3, "2024-02-05", 2),                                  # not on the list: nothing left for it
+              with_setlists(night(4, "2024-03-01", 2), "Delta")]
+    g = al.align(blocks, nights)
+    assert g[2].exact and g[2].blocks[0].number == 3
+    assert g[4].exact and g[4].blocks[0].number == 4
+    # before Charlie: Alpha and Bravo for one night → still a choice; after Charlie, before Delta: none left
+    assert [b.number for b in g[1].blocks] == [1, 2] and not g[1].exact
+    assert 3 not in g
+
+
+def test_setlistfm_evidence_out_of_order_is_ignored():
+    blocks = [al.Block(i, acts) for i, acts in enumerate([["Alpha"], ["Bravo"]], 1)]
+    nights = [with_setlists(night(1, "2024-01-01", 2), "Bravo"), with_setlists(night(2, "2024-02-01", 2), "Alpha")]
+    g = al.align(blocks, nights)
+    # only one of the two pairs can hold; whichever wins, the other night isn't pinned to a block before it
+    pinned = [(i, g[i].blocks[0].number) for i in g if g[i].exact]
+    assert len(pinned) == 1
+
+
 def test_a_festival_without_footage_stays_unanchored(files):
     g = al.align(al.load(), [night(1, "2023-01-01", 2)])
     assert 1 in g and not any(b.festival for b in g[1].blocks[:1])
