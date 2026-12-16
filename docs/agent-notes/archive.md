@@ -47,11 +47,15 @@ this replaces the old next-steps list.
 | Post from Archive tab | `dashboard/src/views/PostView.tsx`, beside What to post. Opens on a card; only the card crossing mid-screen plays (muted until "Tap for sound"); loops the range; start/end sliders, ±0.5 s nudges, "start/end here", restore, whole recording. Copy on-screen text / description / + hashtags (manual-select fallback). Save video = share sheet (iPhone: "Save Video" to Photos) else download; Save for later, Skip (7 days), Posted, each with Undo. Edits kept per moment on the device. Hidden in the snapshot. |
 | Privacy | `data/archive/media/` is under git-ignored `data/`. `tests/test_clips.py` plants sentinel values in every archive table and checks every file the showcase writes. |
 
-Still to do (in order): 2. `scripts/mac/export_clips.py`: request list of uuids, osxphotos export of the original
-and the rendered edit (test one local, one cloud-only, one edited first), sha256 manifest, copy to the PC; ffmpeg
-on the PC (`winget install Gyan.FFmpeg` or FFMPEG/FFPROBE in .env). 3. Analysis contract (validated JSON moments,
-fixture provider, opt-in Gemini with a cost estimate and spend cap) and a caption writing pass. 4. Saved/skip
-feedback already exists; one-tap artist fix on a card, Saved filters. 5. The 20-video pilot and its report.
+Step 2 (2026-12-16): `scripts/mac/export_clips.py` exports chosen uuids (original + rendered edit, sha256
+manifest; `--download` fetches iCloud-only ones through PhotoKit, which needs macOS Photos access for the app
+running it). Copy the folder to the PC's `data/archive/incoming/` and run `python -m tracker.clips import`; import
+also pre-cuts each suggested range. iPhone footage is HLG HDR HEVC: previews are tonemapped to normal colour (needs
+ffmpeg with zscale, which the PC's Gyan build has), and exports stay HEVC 10-bit HLG. Exports use Intel Quick Sync
+when it works (`ARCHIVE_ENCODER=auto`): on the N95 a 7.5 s cut takes about 9 s instead of 70 s.
+Still to do: 3. Analysis contract (validated JSON moments, fixture provider, opt-in Gemini with a cost estimate and
+spend cap) and a caption writing pass. 4. One-tap artist fix on a card, Saved filters. 5. The 20-video pilot and
+its report.
 
 ## Caption-on-clip ideas (built 2026-12-15, same branch)
 

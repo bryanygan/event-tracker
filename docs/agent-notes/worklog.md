@@ -378,4 +378,10 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   24.5-40.2 s, the saved clip is 15.70 s, H.264/AAC 720x1280, no location tag, first frame = source at 24.5 s;
   Posted + Undo recorded. 13 new tests; full suite 501 passed, the same 3 failures as `main`. Not yet: the Mac
   export script, ffmpeg on the PC, iCloud/edited retrieval, iPhone timing, analysis.
+- Step 2 on real footage: ffmpeg on the PC (the user OK'd it), `scripts/mac/export_clips.py` (first run handed
+  osxphotos a filename without ".mov", so every file was dropped; fixed). 3 files from 2 iCloud videos (one edited)
+  copied to the PC (117 MB in 4 min over a Tailscale relay) and imported: portrait 1080x1920 HLG HDR, verified
+  facts on the cards, preview range requests 206. A first software cut took 61 s; Quick Sync and pre-cutting
+  bring it to instant for the suggested range and about 9 s for a new one. An edit now beats its original even
+  when the video is also a trim. Still to do: an iCloud download from this session (VS Code needs Photos access).
 
