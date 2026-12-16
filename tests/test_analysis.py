@@ -235,3 +235,33 @@ def test_clip_lines_are_extra_checked_and_cached_per_facts(conn, tmp_path, monke
     assert len(card["overlays"]) > 5  # the template lines are still all there
     clips.assign_act(conn, mid, "Velvet Static")  # new facts: written again
     assert len(asked) == 2 and "Velvet Static" in asked[1]
+
+
+@needs_ffmpeg
+def test_acrcloud_tries_only_the_misses_signs_its_requests_and_is_judged_by_the_night(conn, tmp_path, monkeypatch):
+    import responses
+    from tracker import songid
+    for k, v in (("ACRCLOUD_HOST", "identify-test.acrcloud.com"), ("ACRCLOUD_ACCESS_KEY", "ak"),
+                 ("ACRCLOUD_ACCESS_SECRET", "sk")):
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(songid.time, "sleep", lambda s: None)
+    src = make_video(tmp_path / "v.mov", 9)
+    archive.ingest(conn, [item("v", "2024-05-01T21:30:00-04:00", 9)])
+    sid = conn.execute("SELECT id FROM shows").fetchone()["id"]
+    archive.confirm(conn, sid, artists=["Velvet Static", "Moth Parade"], venue="Union Transfer")
+    conn.execute("UPDATE show_acts SET songs=? WHERE artist='Velvet Static'", (json.dumps(["Glass Hour"]),))
+    rid = clips.add(conn, "v", src)["rendition_id"]
+    conn.execute("""INSERT INTO clip_songs (rendition_id, fingerprint, status, provider, tries, checked_at)
+                    SELECT id, fingerprint, 'none', 'shazamio', 1, 'now' FROM renditions WHERE id=?""", (rid,))
+    body = {"status": {"code": 0, "msg": "Success"}, "metadata": {
+        "music": [{"title": "Wrong Song", "artists": [{"name": "Somebody Else"}]}],
+        "humming": [{"title": "Glass Hour", "artists": [{"name": "Velvet Static"}]}]}}
+    with responses.RequestsMock() as rm:
+        rm.add(responses.POST, "https://identify-test.acrcloud.com/v1/identify", json=body)
+        out = songid.run(conn, rid, provider="acrcloud")
+        sent = rm.calls[0].request
+    assert out["status"] == "suggested" and out["title"] == "Glass Hour" and out["act"] == "Velvet Static"
+    assert b'name="signature"' in sent.body and b'name="access_key"' in sent.body and b"RIFF" in sent.body
+    row = conn.execute("SELECT provider, status FROM clip_songs").fetchone()
+    assert tuple(row) == ("acrcloud", "suggested")
+    assert songid.run(conn, rid, provider="acrcloud")["cached"]  # done: not asked again

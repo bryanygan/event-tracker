@@ -14,14 +14,22 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import hashlib
+import hmac
 import json
 import logging
+import os
 import re
+import sys
 import tempfile
+import time
 import unicodedata
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
+
+import requests
 
 from . import clips, config, db, listening
 from .store import now_iso
@@ -109,14 +117,62 @@ async def _recognise(paths: list[Path]) -> list[tuple[str, str] | None]:
     return out
 
 
-def run(conn, rendition_id: int, force: bool = False) -> dict:
+# --- ACRCloud (official, paid; ACRCLOUD_HOST / ACRCLOUD_ACCESS_KEY / ACRCLOUD_ACCESS_SECRET in .env) -------------
+
+def acr_ready() -> bool:
+    return all(os.getenv(k, "").strip() for k in ("ACRCLOUD_HOST", "ACRCLOUD_ACCESS_KEY", "ACRCLOUD_ACCESS_SECRET"))
+
+
+def _acr_identify(path: Path) -> list[tuple[str, str]]:
+    """Every (artist, title) ACRCloud returns for one snippet: exact fingerprint matches first, then cover-song
+    (melody) matches, which is what tends to catch live versions. Signed per ACRCloud's identify API."""
+    host = os.getenv("ACRCLOUD_HOST", "").strip().removeprefix("https://").rstrip("/")
+    access, secret = os.getenv("ACRCLOUD_ACCESS_KEY", "").strip(), os.getenv("ACRCLOUD_ACCESS_SECRET", "").strip()
+    ts = str(int(time.time()))
+    signature = base64.b64encode(hmac.new(secret.encode(), f"POST\n/v1/identify\n{access}\naudio\n1\n{ts}".encode(),
+                                          hashlib.sha1).digest()).decode()
+    data = path.read_bytes()
+    r = requests.post(f"https://{host}/v1/identify", files={"sample": ("s.wav", data, "audio/wav")}, timeout=30,
+                      data={"access_key": access, "sample_bytes": str(len(data)), "timestamp": ts,
+                            "signature": signature, "data_type": "audio", "signature_version": "1"})
+    body = r.json()
+    code = (body.get("status") or {}).get("code")
+    if code == 1001:  # no result
+        return []
+    if code != 0:
+        raise RuntimeError(f"ACRCloud status {code}: {(body.get('status') or {}).get('msg')}")
+    meta = body.get("metadata") or {}
+    out = []
+    for kind in ("music", "humming"):
+        for m in meta.get(kind) or []:
+            artists = " & ".join(a.get("name", "") for a in m.get("artists") or [])
+            if m.get("title"):
+                out.append((artists, m["title"]))
+    return out
+
+
+def _acr_recognise(paths: list[Path]) -> list[tuple[str, str] | None]:
+    """Every candidate from every snippet (None for a snippet with nothing): judge() keeps the one the night agrees
+    with, so a cover-song guess from the wrong artist can't win just by coming first."""
+    out: list = []
+    for p in paths:
+        try:
+            out.extend(_acr_identify(p) or [None])
+        except (requests.RequestException, RuntimeError, ValueError) as exc:
+            log.warning("acrcloud: %s", exc)
+            out.append(None)
+        time.sleep(1.0)
+    return out
+
+
+def run(conn, rendition_id: int, force: bool = False, provider: str = PROVIDER) -> dict:
     r = conn.execute("SELECT * FROM renditions WHERE id=?", (rendition_id,)).fetchone()
     if r is None:
         raise LookupError("no such rendition")
     done = conn.execute("SELECT * FROM clip_songs WHERE rendition_id=? AND fingerprint=?",
                         (rendition_id, r["fingerprint"])).fetchone()
-    if done and not force:
-        return {"cached": True, "status": done["status"], "title": done["title"]}
+    if done and not force and not (provider != done["provider"] and done["status"] == "none"):
+        return {"cached": True, "status": done["status"], "title": done["title"]}  # (a miss can try another provider)
     if done and done["status"] in ("confirmed", "rejected"):
         return {"cached": True, "status": done["status"], "title": done["title"]}  # your answer stands
     src = clips.resolve(r["source_path"])
@@ -129,17 +185,17 @@ def run(conn, rendition_id: int, force: bool = False) -> dict:
             clips._run([config.FFMPEG, "-nostdin", "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", str(SNIPPET_SECONDS),
                         "-i", str(src), "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-map_metadata", "-1", str(p)])
             paths.append(p)
-        heard = asyncio.run(_recognise(paths))
+        heard = _acr_recognise(paths) if provider == "acrcloud" else asyncio.run(_recognise(paths))
     hits = [h for h in heard if h]
     verdict = judge(hits, _bill(conn, r["uuid"]))
     conn.execute("""INSERT INTO clip_songs (rendition_id, fingerprint, title, artist, act, on_setlist, hits, tries,
                                             status, provider, checked_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT (rendition_id, fingerprint) DO UPDATE SET title=excluded.title, artist=excluded.artist,
                       act=excluded.act, on_setlist=excluded.on_setlist, hits=excluded.hits, tries=excluded.tries,
-                      status=excluded.status, checked_at=excluded.checked_at""",
+                      status=excluded.status, provider=excluded.provider, checked_at=excluded.checked_at""",
                  (rendition_id, r["fingerprint"], verdict.get("title"), verdict.get("artist"), verdict.get("act"),
                   int(verdict.get("on_setlist", False)), verdict.get("hits", 0), len(heard),
-                  "suggested" if verdict else "none", PROVIDER, now_iso()))
+                  "suggested" if verdict else "none", provider, now_iso()))
     conn.commit()
     return {"cached": False, "status": "suggested" if verdict else "none", "heard": len(hits), "of": len(heard),
             **verdict}
@@ -176,6 +232,8 @@ def main(argv=None) -> None:
     p.add_argument("--rendition", type=int)
     p.add_argument("--all", action="store_true")
     p.add_argument("--force", action="store_true", help="ask again (your confirmed/rejected answers stay)")
+    p.add_argument("--provider", default=PROVIDER, choices=[PROVIDER, "acrcloud"],
+                   help="acrcloud: only videos with nothing yet (or --force), needs the ACRCLOUD_* keys")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING)
     for noisy in ("asyncio", "aiohttp_retry"):  # ShazamIO leaves its HTTP sessions for the loop to close
@@ -184,8 +242,10 @@ def main(argv=None) -> None:
         ids = [args.rendition] if args.rendition else [r["id"] for r in conn.execute("SELECT id FROM renditions ORDER BY id")]
         tally = Counter()
         for rid in ids:
+            if args.provider == "acrcloud" and not acr_ready():
+                sys.exit("set ACRCLOUD_HOST, ACRCLOUD_ACCESS_KEY and ACRCLOUD_ACCESS_SECRET in .env first")
             try:
-                res = run(conn, rid, args.force)
+                res = run(conn, rid, args.force, args.provider)
             except (clips.MediaError, LookupError) as exc:
                 print(rid, "skipped:", exc)
                 continue
