@@ -456,6 +456,15 @@ def _typed_act(name: str) -> dict:
     return {"artist": name.strip(), "mbid": None, "setlist_id": None, "url": None, "tour": None, "songs": []}
 
 
+def _in_candidates(show) -> dict[str, tuple[dict, str]]:
+    """setlist.fm's acts near this show by artist key: (the act with its setlist, its venue)."""
+    found: dict[str, tuple[dict, str]] = {}
+    for cand in json.loads(show["candidates"] or "[]"):
+        for act in cand["acts"]:
+            found.setdefault(listening.artist_key(act["artist"]), (act, cand["venue"]))
+    return found
+
+
 def _acts_from_list(conn, show, number: int) -> tuple[list[dict], str | None]:
     """Acts from a night in your list, headliner first (your list has the headliner last). Where setlist.fm's
     candidates for this show have the same artist, its setlist comes along, and so does its venue."""
@@ -469,10 +478,7 @@ def _acts_from_list(conn, show, number: int) -> tuple[list[dict], str | None]:
             raise ValueError("your list could be any of " + "; ".join(b.describe() for b in guess.blocks)
                              + ". Pick one with --from-list N")
         block = guess.blocks[0]
-    found: dict[str, tuple[dict, str]] = {}
-    for cand in json.loads(show["candidates"] or "[]"):
-        for act in cand["acts"]:
-            found.setdefault(listening.artist_key(act["artist"]), (act, cand["venue"]))
+    found = _in_candidates(show)
     acts, venues, seen = [], Counter(), set()
     for name in reversed(block.acts):
         if listening.artist_key(name) in seen:  # "Name x2 (DJ Set)" at the afterparty: one act per artist
@@ -505,7 +511,9 @@ def confirm(conn, show_id: int, *, pick: int | None = None, artists: list[str] |
         acts, venue_name = _acts_from_list(conn, show, from_list)
         venue_name = venue or venue_name
     elif artists:
-        acts = [_typed_act(n) for n in artists if n.strip()]
+        found = _in_candidates(show)  # your names, with setlist.fm's setlist for any act it has that night
+        acts = [{**found[k][0], "artist": n.strip()} if (k := listening.artist_key(n)) in found else _typed_act(n)
+                for n in artists if n.strip()]
         venue_name = venue
     else:
         cands = json.loads(show["candidates"] or "[]")

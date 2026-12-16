@@ -439,6 +439,28 @@ export type VinylOverview = {
   records: VinylRecord[]; formats: Record<string, string>; manual_formats: string[]
 }
 
+// --- My shows (tracker/archive_review.py): confirming your concert footage. Local dashboard only. ---
+export type ActRole = 'headliner' | 'opener' | 'guest'
+export type ShowStatus = 'unmatched' | 'suggested' | 'no_match' | 'confirmed' | 'not_a_show'
+export type ListBlock = { number: number; label: string; acts: string[] } // acts headliner first
+export type ArchiveShow = {
+  id: number; show_date: string; status: ShowStatus; place: string | null; city: string | null; state: string | null
+  video_count: number; media_count: number; tiny: boolean; venue: string | null; rating: number | null
+  notes: string | null; list_guess: ListBlock[]; list_exact: boolean
+  setlistfm_top: { venue: string; acts: string[] } | null
+  acts: { artist: string; role: ActRole | null }[] // confirmed bill, billing order
+}
+export type BillAct = { artist: string; role: ActRole; starts: string } // starts "HH:MM" or ""
+export type ShowDetail = ArchiveShow & {
+  clips: { time: string; kind: 'video' | 'photo'; seconds: number; favorite: boolean; act: number | null; trimmed_copy: boolean }[]
+  candidates: { venue: string; city: string; why: string[]; acts: { artist: string; tour: string | null; songs: number; url: string | null }[] }[]
+  bill: BillAct[]; bill_source: 'confirmed' | 'your list' | 'setlist.fm' | ''
+  venue_suggestion: string | null; venues: string[]; roles: ActRole[]
+}
+export type ShowSave = { acts: BillAct[]; venue: string | null; rating: number | null; notes: string | null }
+export type ShowSaved = { acts: string[]; venue: string | null; assigned: number; unassigned: number
+  ideas: { new_ideas?: number } & Record<string, unknown> }
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...init })
   if (!res.ok) {
@@ -530,6 +552,11 @@ const staticApi = {
   candidatesIdea: readOnly,
   addWatch: readOnly,
   updateWatch: readOnly,
+  archiveShows: (_which: 'waiting' | 'confirmed' | 'skipped' | 'all' = 'waiting') => Promise.resolve<ArchiveShow[]>([]),
+  archiveShow: readOnly,
+  confirmShow: readOnly,
+  skipShow: readOnly,
+  unskipShow: readOnly,
 }
 
 const liveApi = {
@@ -606,6 +633,13 @@ const liveApi = {
     req<{ id: number }>('/api/watchlist', { method: 'POST', body: JSON.stringify({ name, tier, aliases }) }),
   updateWatch: (id: number, fields: WatchPatch) =>
     req<WatchArtist>(`/api/watchlist/${id}`, { method: 'PATCH', body: JSON.stringify(fields) }),
+  archiveShows: (which: 'waiting' | 'confirmed' | 'skipped' | 'all' = 'waiting') =>
+    req<ArchiveShow[]>(`/api/archive/shows?which=${which}`),
+  archiveShow: (id: number) => req<ShowDetail>(`/api/archive/shows/${id}`),
+  confirmShow: (id: number, body: ShowSave) =>
+    req<ShowSaved>(`/api/archive/shows/${id}/confirm`, { method: 'POST', body: JSON.stringify(body) }),
+  skipShow: (id: number) => req<{ ok: boolean }>(`/api/archive/shows/${id}/skip`, { method: 'POST' }),
+  unskipShow: (id: number) => req<{ ok: boolean }>(`/api/archive/shows/${id}/unskip`, { method: 'POST' }),
 }
 
 export const api: typeof liveApi = STATIC ? { ...staticApi, publish: readOnly } : liveApi

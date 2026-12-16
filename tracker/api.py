@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from . import (angles, config, context, db, discovery, drafts, health, instagram, listening, llm, manual_events,
+from . import (angles, archive_ideas, archive_review, config, context, db, discovery, drafts, health, instagram, listening, llm, manual_events,
                music, news, opportunities, planner, posters, posts, publish, recaps, redraft, remote, scoring, search,
                trends, vinyl, watchlist)
 from .scoring import upcoming_events
@@ -614,6 +614,60 @@ def update_manual_event(event_id: int, body: ManualEventFields, c=Depends(get_db
 @app.delete("/api/manual-events/{event_id}")
 def delete_manual_event(event_id: int, c=Depends(get_db)):
     _manual_call(manual_events.archive, c, event_id)
+    return {"ok": True}
+
+
+# --- My shows: confirming your concert footage (archive_review.py). Local only: nothing here is in the snapshot. ---
+
+class ArchiveAct(BaseModel):
+    artist: str
+    role: str = "opener"   # headliner, opener, guest
+    starts: str = ""       # "HH:MM": clips from then on are this act's; blank = not split
+
+
+class ArchiveSave(BaseModel):
+    acts: list[ArchiveAct]
+    venue: str | None = None
+    rating: int | None = None   # 1-5, yours; null clears it
+    notes: str | None = None
+
+
+def _archive_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/archive/shows")
+def archive_shows(which: str = "waiting", c=Depends(get_db)):
+    return _archive_call(archive_review.overview, c, which)
+
+
+@app.get("/api/archive/shows/{show_id}")
+def archive_show(show_id: int, c=Depends(get_db)):
+    return _archive_call(archive_review.detail, c, show_id)
+
+
+@app.post("/api/archive/shows/{show_id}/confirm")
+def archive_confirm(show_id: int, body: ArchiveSave, c=Depends(get_db)):
+    result = _archive_call(archive_review.save, c, show_id, [a.model_dump() for a in body.acts], body.venue,
+                           body.rating, body.notes)
+    result["ideas"] = archive_ideas.refresh(c)  # never raises: new footage ideas show up on What to post now
+    return result
+
+
+@app.post("/api/archive/shows/{show_id}/skip")
+def archive_skip(show_id: int, c=Depends(get_db)):
+    _archive_call(archive_review.skip, c, show_id)
+    return {"ok": True}
+
+
+@app.post("/api/archive/shows/{show_id}/unskip")
+def archive_unskip(show_id: int, c=Depends(get_db)):
+    _archive_call(archive_review.unskip, c, show_id)
     return {"ok": True}
 
 

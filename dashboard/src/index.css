@@ -238,3 +238,42 @@ table.vinyl td { vertical-align: top; }
 .claim.unsupported .verdict { color: var(--error); }
 .vinyl-numbers { list-style: none; padding-left: 0; margin: 6px 0; }
 .vinyl-numbers li { margin: 2px 0; overflow-wrap: anywhere; }
+
+/* My shows (views/ShowsView.tsx): confirming your concert footage */
+.show-row.status-not_a_show { opacity: 0.6; border-left-color: var(--line); }
+.show-row.status-confirmed { border-left-color: #16a34a; }
+.show-row:not(.status-confirmed):not(.status-not_a_show) { border-left-color: #d97706; }
+.show-guess { margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }
+.stars { color: #d97706; letter-spacing: 1px; white-space: nowrap; }
+.stars .off { color: var(--line); }
+.show-sources { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0 4px; }
+.show-sources button.small { font-size: 0.82rem; padding: 3px 8px; text-align: left; }
+table.bill { border-collapse: collapse; width: 100%; margin-top: 8px; }
+table.bill th { text-align: left; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); padding: 2px 6px 4px 0; }
+table.bill td { padding: 3px 6px 3px 0; }
+table.bill td:first-child input { width: 100%; min-width: 140px; }
+table.bill button.copy { margin-right: 3px; }
+.show-fields { margin: 12px 0 8px; align-items: start; }
+.show-fields label, .show-notes, .show-fields .label { display: flex; flex-direction: column; gap: 3px; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.show-notes { margin-bottom: 8px; }
+.show-notes .muted { text-transform: none; letter-spacing: 0; }
+.show-fields input, .show-notes textarea { text-transform: none; letter-spacing: normal; color: var(--text); font-size: 0.95rem; }
+.rating { display: flex; align-items: center; gap: 2px; margin-top: 3px; }
+.rating button.star { background: none; border: 0; padding: 0 2px; font-size: 1.6rem; line-height: 1; color: var(--line); }
+.rating button.star.on { color: #d97706; }
+.rating button.star:focus-visible { outline: 2px solid var(--accent); border-radius: 4px; }
+.timeline { display: flex; align-items: flex-end; gap: 2px; height: 64px; margin: 10px 0 18px; padding-bottom: 14px; overflow-x: auto; overflow-y: hidden; }
+.tl-col { position: relative; flex: 0 0 12px; height: 100%; display: flex; align-items: flex-end; }
+.tl-bar { width: 100%; border-radius: 2px 2px 0 0; background: var(--muted); opacity: 0.6; }
+.tl-bar.act-0 { background: var(--accent); opacity: 1; }
+.tl-bar.act-1 { background: #7c3aed; opacity: 1; }
+.tl-bar.act-2 { background: #d97706; opacity: 1; }
+.tl-bar.act-3 { background: #2563eb; opacity: 1; }
+.tl-bar.act-4, .tl-bar.act-5, .tl-bar.act-6 { background: #db2777; opacity: 1; }
+.tl-t { position: absolute; bottom: -15px; left: 0; font-size: 0.68rem; color: var(--muted); }
+@media (max-width: 640px) {
+  table.bill thead { display: none; }
+  table.bill tr { display: grid; grid-template-columns: 1fr auto; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  table.bill td:first-child { grid-column: 1 / -1; }
+  table.bill input, table.bill select { font-size: 16px; } /* no zoom-on-focus on iOS */
+}

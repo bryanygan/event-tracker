@@ -7,12 +7,14 @@ import NewsView from './views/NewsView'
 import PostsView from './views/PostsView'
 import QueueView from './views/QueueView'
 import RunsView from './views/RunsView'
+import ShowsView from './views/ShowsView'
 import VinylView from './views/VinylView'
 
-type Tab = 'queue' | 'recaps' | 'calendar' | 'alerts' | 'posts' | 'events' | 'runs' | 'news' | 'vinyl'
+type Tab = 'queue' | 'recaps' | 'calendar' | 'alerts' | 'posts' | 'shows' | 'events' | 'runs' | 'news' | 'vinyl'
 // Calendar and Music news are separate nice-to-have tabs, last (music news merges into What to post later, roadmap M9).
 // Recaps sits next to What to post: the same cards, for the many broad roundups (tracker/recaps.py).
-const TABS: Tab[] = ['queue', 'recaps', 'alerts', 'posts', 'events', 'runs', 'calendar', 'news', 'vinyl']
+// My shows (your concert footage) is local only: never in the public snapshot.
+const TABS: Tab[] = ['queue', 'recaps', 'alerts', 'posts', 'shows', 'events', 'runs', 'calendar', 'news', 'vinyl']
 
 export default function App() {
   // The tab lives in the URL hash (#alerts), so a tab can be bookmarked on the phone
@@ -143,9 +145,9 @@ export default function App() {
       {error && <div className="banner error">{error}</div>}
 
       <nav>
-        {TABS.filter((t) => !(STATIC && t === 'recaps')).map((t) => (  // snapshots carry the main list only
+        {TABS.filter((t) => !(STATIC && (t === 'recaps' || t === 'shows'))).map((t) => (  // snapshots carry the main list only
           <button key={t} className={tab === t ? 'tab active' : 'tab'} onClick={() => setTab(t)}>
-            {{ queue: 'What to post', recaps: 'Recaps', calendar: 'Calendar', alerts: 'Alerts & drafts', posts: 'Posted', events: 'Events', runs: 'Runs', news: 'Music news', vinyl: 'Vinyl' }[t]}
+            {{ queue: 'What to post', recaps: 'Recaps', calendar: 'Calendar', alerts: 'Alerts & drafts', posts: 'Posted', shows: 'My shows', events: 'Events', runs: 'Runs', news: 'Music news', vinyl: 'Vinyl' }[t]}
             {t === 'posts' && !!summary?.metrics_due && <span className="badge" title="posts waiting for 24h/7d numbers">{summary.metrics_due}</span>}
           </button>
         ))}
@@ -157,6 +159,7 @@ export default function App() {
         {tab === 'calendar' && <CalendarView refreshKey={refreshKey} onChange={refresh} />}
         {tab === 'alerts' && <AlertsView refreshKey={refreshKey} busy={!!job?.running} job={job} onJob={setJob} onChange={refresh} />}
         {tab === 'posts' && <PostsView refreshKey={refreshKey} onChange={refresh} />}
+        {tab === 'shows' && !STATIC && <ShowsView refreshKey={refreshKey} onChange={refresh} />}
         {tab === 'events' && <EventsView refreshKey={refreshKey} />}
         {tab === 'runs' && <RunsView refreshKey={refreshKey} summary={summary} />}
         {tab === 'news' && <NewsView refreshKey={refreshKey} />}
