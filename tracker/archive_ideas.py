@@ -236,6 +236,7 @@ def returning_ideas(conn, acts: list[dict], today: date) -> list[dict]:
                              78 + (2 * (act["rating"] or 3) - 6), show_day, None,
                              [f"Upcoming: {fmt_date(e['local_date'])} at {e['venue_name']} (listing)",
                               f"You saw them {fmt_date(act['show_date'])}"]))
+            break  # one idea per upcoming show: its headliner, or the first act on the bill you've filmed
     return out
 
 

@@ -71,6 +71,14 @@ def test_returning_artist_brings_the_upcoming_date_from_the_listing(conn):
     assert ai.captions(idea["facts"])[0]["text"] == "if you're debating tickets for Velvet Static, this is what it looked like in 2023"
 
 
+def test_one_returning_idea_per_upcoming_show_even_with_its_openers_filmed(conn):
+    night(conn, "2023-03-03", ["Velvet Static", "Moth Parade", "Paper Lanterns"])
+    ingest_events(conn, [tm_event(event_id="e1", name="Velvet Static", date="2027-02-10",
+                                  support=("Moth Parade", "Paper Lanterns"))])
+    ideas = [i for i in ai.ideas(conn, date(2026, 12, 15)) if i["facts"]["format"] == "archive_returning"]
+    assert [i["facts"]["artist"] for i in ideas] == ["Velvet Static"]
+
+
 def test_throwback_skips_artists_you_posted_lately(conn):
     night(conn, "2023-03-03", ["Velvet Static"], rating=5)
     night(conn, "2023-04-04", ["Moth Parade"], rating=3)
