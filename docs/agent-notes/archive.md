@@ -53,9 +53,13 @@ running it). Copy the folder to the PC's `data/archive/incoming/` and run `pytho
 also pre-cuts each suggested range. iPhone footage is HLG HDR HEVC: previews are tonemapped to normal colour (needs
 ffmpeg with zscale, which the PC's Gyan build has), and exports stay HEVC 10-bit HLG. Exports use Intel Quick Sync
 when it works (`ARCHIVE_ENCODER=auto`): on the N95 a 7.5 s cut takes about 9 s instead of 70 s.
-Still to do: 3. Analysis contract (validated JSON moments, fixture provider, opt-in Gemini with a cost estimate and
-spend cap) and a caption writing pass. 4. One-tap artist fix on a card, Saved filters. 5. The 20-video pilot and
-its report.
+Step 3 (2026-12-16): `tracker/analysis.py` validates every provider against the brief's contract and caches per
+fingerprint + provider + version. `local-audio` (free, default on import for videos over a minute) uses bass and
+high-band energy; `gemini` (`tracker/gemini.py`, opt-in, `python -m tracker.analysis run --all --provider gemini`)
+sends only the stripped preview, records real cost, and stops before `ARCHIVE_ANALYSIS_BUDGET_USD`. Picks use each
+video's best analysis (gemini > local-audio > whole). Pilot: 23 videos, $0.30.
+Still to do: song ID (tested, see worklog), an evidence-based caption writing pass, Saved filters by tag, the
+pilot review with the user.
 
 ## Caption-on-clip ideas (built 2026-12-15, same branch)
 

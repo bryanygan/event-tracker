@@ -384,4 +384,17 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   facts on the cards, preview range requests 206. A first software cut took 61 s; Quick Sync and pre-cutting
   bring it to instant for the suggested range and about 9 s for a new one. An edit now beats its original even
   when the video is also a trim. Still to do: an iCloud download from this session (VS Code needs Photos access).
+- Pilot (20 videos from iCloud via the user's Terminal: VS Code can't get macOS Photos access, it doesn't declare it)
+  imported on the PC. Exports now copy the original stream for a whole clip and match the source bitrate for a cut
+  (first exports were half the bitrate and soft); HDR previews tonemapped after downscaling (long ones overran).
+  The user's phone test: share sheet "Save Video" straight to Photos, colours right.
+- One-tap artist on cards (`media.act_artist`, kept by name), `tracker/analysis.py` (contract + local-audio:
+  band energies, since phone limiters flatten loudness), `tracker/clip_copy.py` (~30 on-screen lines, 6 angles),
+  long recordings rank up (user: they're songs they love). Gemini provider (`tracker/gemini.py`, opt-in, stripped
+  previews only, $2 cap): all 23 pilot renditions for $0.30 on gemini-3.8-flash; it finds countdowns, drops,
+  singalongs and pyro that audio-only analysis can't. Models overshoot the end by up to 0.6 s: trimmed now.
+- "Probably not shows" in My shows show their items (`scripts/mac/export_thumbs.py`: Photos' local thumbnails).
+- Song ID test (ShazamIO, unofficial, audio-only 12 s snippets, not in the repo): 9/20 recognised, 8 consistent
+  with the night's setlist or bill; one fan re-upload caught by the bill check. Not built yet: the user to choose
+  ShazamIO vs ACRCloud.
 
