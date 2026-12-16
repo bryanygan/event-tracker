@@ -70,9 +70,9 @@ def fingerprint(path: Path) -> str:
     return h.hexdigest()
 
 
-def _run(args: list[str]) -> subprocess.CompletedProcess:
+def _run(args: list[str], timeout: float | None = None) -> subprocess.CompletedProcess:
     try:
-        out = subprocess.run(args, capture_output=True, timeout=config.ARCHIVE_FFMPEG_TIMEOUT)
+        out = subprocess.run(args, capture_output=True, timeout=timeout or config.ARCHIVE_FFMPEG_TIMEOUT)
     except FileNotFoundError:
         raise MediaError(f"{Path(args[0]).name} isn't installed (set FFMPEG / FFPROBE in .env)")
     except subprocess.TimeoutExpired:
@@ -154,7 +154,9 @@ def make_preview(source: Path, dest: Path, info: dict) -> None:
         *(["-map", "0:a:0"] if info["has_audio"] else []),
         "-vf", _video_filters(info, tm), "-c:v", "libx264", "-preset", "veryfast",
         "-crf", "28", "-pix_fmt", "yuv420p", *audio, "-map_metadata", "-1",
-        "-movflags", "+faststart", str(tmp)])), info)
+        "-movflags", "+faststart", str(tmp)],
+        # the N95 makes an HDR preview at ~1.3x the video's length: allow 3x for long recordings
+        timeout=max(config.ARCHIVE_FFMPEG_TIMEOUT, 3 * info["duration_ms"] / 1000))), info)
 
 
 def make_poster(source: Path, dest: Path, info: dict) -> None:
