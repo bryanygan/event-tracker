@@ -32,7 +32,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import archive_ideas as ai, config, db, listening
+from . import archive_ideas as ai, clip_copy, config, db, listening
 from .store import now_iso
 
 log = logging.getLogger(__name__)
@@ -238,9 +238,11 @@ def import_folder(conn, folder: Path | str) -> dict:
         except (MediaError, LookupError, ValueError) as exc:
             failed.append({"uuid": item.get("uuid"), "file": name, "error": str(exc)})
     added = [d for d in done if d["changed"]]
+    from . import analysis  # long recordings: find their moments before pre-cutting (analysis imports this module)
+    analysed = analysis.run_long(conn, rendition_ids=[d["rendition_id"] for d in added])
     precut = prerender(conn, [d["rendition_id"] for d in added]) if config.ARCHIVE_PRERENDER else 0
     return {"added": added, "unchanged": sum(1 for d in done if not d["changed"]), "failed": failed,
-            "pre_cut": precut}
+            "analysed": analysed, "pre_cut": precut}
 
 
 # --- facts for a clip --------------------------------------------------------------------------------------------
@@ -248,7 +250,8 @@ def import_folder(conn, folder: Path | str) -> dict:
 def _clip_facts(conn, uuid: str) -> dict:
     """What's verified about this video: artist only if the clip is assigned to that act at a confirmed show,
     venue and year only from a confirmed show. Uncertain facts are left out, with the night's bill to pick from."""
-    m = conn.execute("""SELECT m.show_id, m.act_position, m.taken_local, s.status, s.venue, s.city, s.show_date
+    m = conn.execute("""SELECT m.show_id, m.act_position, m.act_artist, m.taken_local, s.status, s.venue, s.city,
+                               s.show_date
                         FROM media m LEFT JOIN shows s ON s.id = m.show_id WHERE m.uuid=?""", (uuid,)).fetchone()
     if m is None or m["status"] != "confirmed":
         return {"verified": False}
@@ -257,43 +260,52 @@ def _clip_facts(conn, uuid: str) -> dict:
     for a in acts:
         a["role"] = a["role"] or ("headliner" if a["position"] == 0 else "opener")
     f = {"verified": True, "show_id": m["show_id"], "venue": m["venue"], "city": m["city"],
-         "show_date": m["show_date"], "year": int(m["show_date"][:4])}
+         "show_date": m["show_date"], "year": int(m["show_date"][:4]),
+         "bill": [a["artist"] for a in acts]}  # the night's acts: tap one to say who this clip is
     act = next((a for a in acts if a["position"] == m["act_position"]), None)
     if act is None and len(acts) == 1:
         act = acts[0]
     if act is None:
-        f["bill"] = [a["artist"] for a in acts]  # not split by act: which one is it? (fix it in My shows)
         return f
+    f["artist_source"] = "you" if m["act_artist"] else "split" if len(acts) > 1 else "only act"
     headliners = [a["artist"] for a in acts if a["role"] == "headliner" and a["artist"] != act["artist"]]
     f.update(artist=act["artist"], role=act["role"] if len(acts) > 1 else None, headliners=headliners or None,
              tour=act["tour"])
     return f
 
 
-def _copy(conn, f: dict) -> dict:
-    """On-screen text options, descriptions and hashtags. Templates only (no model): the same facts rules as the
-    archive ideas. Without a verified artist, generic lines that don't name anyone."""
+def _recent_lines(conn) -> set[str]:
+    """Lines you saved or posted in the last ARCHIVE_REPEAT_DAYS, and your TikTok post titles: they sink in the list."""
+    since = (datetime.now(timezone.utc) - timedelta(days=config.ARCHIVE_REPEAT_DAYS)).isoformat()
+    texts = [t for r in conn.execute("SELECT overlay, description FROM clip_actions WHERE action IN ('saved','posted') "
+                                     "AND undone_at IS NULL AND created_at >= ?", (since,)) for t in r if t]
+    texts += [r["title"] for r in conn.execute("SELECT title FROM posts WHERE posted_at >= ?", (since,))]
+    return {clip_copy._norm(t) for t in texts}
+
+
+def _copy(conn, f: dict, *, seed: int = 0, duration_ms: int = 0) -> dict:
+    """On-screen text options, descriptions and hashtags from the template bank (tracker/clip_copy.py). Without a
+    verified artist, only lines that don't name anyone."""
+    facts = {k: v for k, v in f.items() if v is not None}
+    facts["long"] = duration_ms >= config.ARCHIVE_WHOLE_CLIP_MAX_SECONDS * 1000
     if f.get("artist"):
         acts = ai.seen_acts(conn)
         key = listening.artist_key(f["artist"])
         times = [a for a in acts if listening.artist_key(a["artist"]) == key]
-        facts = {"format": "archive_throwback", **{k: v for k, v in f.items() if v is not None},
-                 "times_seen": len(times) or 1,
-                 "time_number": 1 + sum(1 for a in times if a["show_date"] < f["show_date"]),
-                 "artists_seen": len({listening.artist_key(a["artist"]) for a in acts})}
-        overlays = [c for c in ai.captions(facts) if c["key"] != "throwback"]  # "throwback to..." is the description's job
-        where = f" at {f['venue']}" if f.get("venue") else ""
-        descriptions = [ai.tiktok_caption(facts), f"{ai._billing(facts)}{where}, {f['year']}".lower()]
-        return {"overlays": overlays, "descriptions": list(dict.fromkeys(descriptions)), "hashtags": ai.hashtags(facts)}
-    year = f.get("year")
-    overlays = [{"key": "forget", "text": "sometimes i forget i actually experienced this", "why": "relatable"},
-                {"key": "two_am", "text": "i need to stop watching my old concert videos at 2am", "why": "relatable"},
-                {"key": "recording", "text": "this is exactly why i refuse to stop recording at concerts",
-                 "why": "relatable"},
-                {"key": "pcd", "text": "the post concert depression from this one was ridiculous", "why": "relatable"}]
-    descriptions = [f"from the camera roll, {year}" if year else "from the camera roll"]
-    tags = ["#concerts", *(["#philly"] if (f.get("city") or "").lower() == "philadelphia" else []), "#fyp"]
-    return {"overlays": overlays, "descriptions": descriptions, "hashtags": tags}
+        facts.update(format="archive_throwback", times_seen=len(times) or 1,
+                     time_number=1 + sum(1 for a in times if a["show_date"] < f["show_date"]),
+                     artists_seen=len({listening.artist_key(a["artist"]) for a in acts}),
+                     night_videos=conn.execute(
+                         "SELECT COUNT(*) FROM media m JOIN show_acts a ON a.show_id = m.show_id AND a.position = m.act_position "
+                         "WHERE m.show_id=? AND a.artist=? AND m.kind='video' AND m.removed=0",
+                         (f["show_id"], f["artist"])).fetchone()[0])
+        tags = ai.hashtags(facts)
+    else:
+        tags = ["#concerts", *(["#philly"] if (f.get("city") or "").lower() == "philadelphia" else []), "#fyp"]
+    recent = _recent_lines(conn)
+    return {"overlays": clip_copy.arrange(clip_copy.overlays(facts), seed, recent),
+            "descriptions": clip_copy.arrange(clip_copy.descriptions(facts), seed, recent, text=lambda x: x),
+            "hashtags": tags}
 
 
 # --- picks -------------------------------------------------------------------------------------------------------
@@ -341,8 +353,10 @@ def _score(r: dict, viewed_recently: int) -> float:
         parts = dict.fromkeys(("moment", "audio", "visual", "opening", "caption_potential"), 0.5)
         parts["moment"] = prior
     fresh = max(0.0, 1 - 0.34 * viewed_recently)
+    # you kept filming: long recordings tend to be songs you love or popular ones (the user, 2026-12-16)
+    long = config.ARCHIVE_LONG_RECORDING_BONUS if r["duration_ms"] > config.ARCHIVE_WHOLE_CLIP_MAX_SECONDS * 1000 else 0
     score = (25 * parts["moment"] + 20 * parts["audio"] + 15 * parts["visual"] + 15 * parts["opening"]
-             + 10 * parts["caption_potential"] + 10 * fresh + 5 * bool(r["favorite"]))
+             + 10 * parts["caption_potential"] + 10 * fresh + 5 * bool(r["favorite"]) + long)
     # deliberate choices break ties: a trim you saved, and your edit over the original it was made from (both
     # renditions share the media row's "edited" flag, so only the edited version counts)
     return round(score + 0.5 * bool(r["duplicate_of"]) + 0.5 * (r["version"] == "edited"), 2)
@@ -428,10 +442,14 @@ def _card(conn, moment_id: int) -> dict | None:
     group = [x["uuid"] for x in conn.execute(
         "SELECT uuid FROM media WHERE removed=0 AND kind='video' AND (uuid=? OR duplicate_of=? OR uuid=?)",
         (r["duplicate_of"] or r["uuid"], r["duplicate_of"] or r["uuid"], r["uuid"]))]
-    others = [dict(x) for x in conn.execute(
+    others_r = [dict(x) for x in conn.execute(
         f"SELECT id, uuid, version, duration_ms FROM renditions WHERE uuid IN ({','.join('?' * len(group))}) "
         "AND id != ?", (*group, r["rendition_id"]))] if group else []
-    copy = _copy(conn, f)
+    copy = _copy(conn, f, seed=r["id"], duration_ms=r["duration_ms"])
+    # the recording's other analysed moments: one tap sets the range (a long song often has two or three)
+    others = [dict(x) for x in conn.execute(
+        """SELECT id, start_ms, end_ms, reason FROM moments WHERE rendition_id=? AND fingerprint=? AND origin != 'whole'
+           AND id != ? ORDER BY start_ms""", (r["rendition_id"], r["rfp"], r["id"]))]
     return {
         "moment_id": r["id"], "rendition_id": r["rendition_id"], "version": r["version"],
         "preview_url": f"/api/archive/media/{r['rendition_id']}/preview",
@@ -439,9 +457,11 @@ def _card(conn, moment_id: int) -> dict | None:
         "duration_ms": r["duration_ms"], "start_ms": r["start_ms"], "end_ms": r["end_ms"],
         "analyzed": r["origin"] != "whole", "reason": r["reason"], "evidence": r["evidence"],
         "stale": r["fingerprint"] != r["rfp"],
-        "facts": {k: f.get(k) for k in ("artist", "venue", "year", "role", "headliners", "bill") if f.get(k)},
+        "facts": {k: f.get(k) for k in ("artist", "venue", "year", "role", "headliners", "bill", "artist_source")
+                  if f.get(k)},
         "hdr": bool(r["hdr"]), "has_audio": bool(r["has_audio"]),
-        "alternatives": others,
+        "alternatives": others_r,
+        "other_moments": others,
         "state": state, "saved": saved and {k: saved[k] for k in ("start_ms", "end_ms", "overlay", "description")},
         **copy,
     }
@@ -462,6 +482,7 @@ def picks(conn, day: date | None = None, view: str = "today") -> dict:
     ids = [r["moment_id"] for r in conn.execute("SELECT moment_id FROM clip_picks WHERE day=? AND batch=? ORDER BY rank",
                                                 (day.isoformat(), batch))]
     cards = [c for c in (_card(conn, i) for i in ids) if c]
+    clip_copy.lead_with_new_angle(cards)
     return {"day": day.isoformat(), "view": "today", "batch": batch, "cards": cards, "note": _note(conn, cards)}
 
 
@@ -548,6 +569,29 @@ def undo(conn, action_id: int) -> dict:
         conn.execute("UPDATE clip_actions SET undone_at=? WHERE id=?", (now_iso(), action_id))
         conn.commit()
     return dict(conn.execute("SELECT * FROM clip_actions WHERE id=?", (action_id,)).fetchone())
+
+
+def assign_act(conn, moment_id: int, artist: str | None) -> dict:
+    """You say which act this clip is (one of that night's bill), or None for "not sure". Kept by name on the video,
+    so it survives My shows reordering the bill; returns the card with its new facts and captions."""
+    r = conn.execute("""SELECT r.uuid, m.show_id, s.status FROM moments mo JOIN renditions r ON r.id = mo.rendition_id
+                        JOIN media m ON m.uuid = r.uuid LEFT JOIN shows s ON s.id = m.show_id WHERE mo.id=?""",
+                     (moment_id,)).fetchone()
+    if r is None:
+        raise LookupError("no such moment")
+    if r["status"] != "confirmed":
+        raise ValueError("confirm this night in My shows first")
+    if artist is None:
+        conn.execute("UPDATE media SET act_artist=NULL, act_position=NULL WHERE uuid=?", (r["uuid"],))
+    else:
+        acts = conn.execute("SELECT position, artist FROM show_acts WHERE show_id=?", (r["show_id"],)).fetchall()
+        hit = next((a for a in acts if listening.artist_key(a["artist"]) == listening.artist_key(artist)), None)
+        if hit is None:
+            raise ValueError("that act isn't on this night's bill (add it in My shows)")
+        conn.execute("UPDATE media SET act_artist=?, act_position=? WHERE uuid=?",
+                     (hit["artist"], hit["position"], r["uuid"]))
+    conn.commit()
+    return _card(conn, moment_id)
 
 
 # --- export ------------------------------------------------------------------------------------------------------

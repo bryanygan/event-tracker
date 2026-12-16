@@ -468,9 +468,11 @@ export type ClipCard = {
   preview_url: string; poster_url: string
   duration_ms: number; start_ms: number; end_ms: number
   analyzed: boolean; reason: string | null; evidence: string | null; stale: boolean
-  facts: { artist?: string; venue?: string; year?: number; role?: string; headliners?: string[]; bill?: string[] }
+  facts: { artist?: string; venue?: string; year?: number; role?: string; headliners?: string[]; bill?: string[]
+           artist_source?: 'you' | 'split' | 'only act' }
   hdr: boolean; has_audio: boolean
   alternatives: { id: number; uuid: string; version: string; duration_ms: number }[]
+  other_moments: { id: number; start_ms: number; end_ms: number; reason: string | null }[]
   state: 'saved' | 'skipped' | 'posted' | null
   saved: { start_ms: number; end_ms: number; overlay: string | null; description: string | null } | null
   overlays: ClipLine[]; descriptions: string[]; hashtags: string[]
@@ -583,6 +585,7 @@ const staticApi = {
   exportClip: readOnly,
   clipAction: readOnly,
   undoClipAction: readOnly,
+  setClipArtist: readOnly,
 }
 
 const liveApi = {
@@ -673,6 +676,8 @@ const liveApi = {
   clipAction: (momentId: number, body: ClipActionBody) =>
     req<ClipActionRow>(`/api/archive/moments/${momentId}/feedback`, { method: 'POST', body: JSON.stringify(body) }),
   undoClipAction: (actionId: number) => req<ClipActionRow>(`/api/archive/actions/${actionId}/undo`, { method: 'POST' }),
+  setClipArtist: (momentId: number, artist: string | null) =>
+    req<ClipCard>(`/api/archive/moments/${momentId}/act`, { method: 'POST', body: JSON.stringify({ artist }) }),
 }
 
 export const api: typeof liveApi = STATIC ? { ...staticApi, publish: readOnly } : liveApi

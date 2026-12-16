@@ -1,0 +1,113 @@
+"""Moment analysis (tracker/analysis.py), one-tap artist on a card, and the caption bank (tracker/clip_copy.py).
+Synthetic data and invented names only."""
+import json
+import shutil
+from datetime import date
+
+import pytest
+
+from tracker import analysis, archive, clip_copy, clips, db
+from tests.test_clips import DAY, item, make_video
+
+needs_ffmpeg = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg")
+
+
+@pytest.fixture
+def conn(tmp_path, monkeypatch):
+    from tracker import config
+    monkeypatch.setattr(config, "ARCHIVE_MEDIA_DIR", tmp_path / "media")
+    c = db.connect(":memory:")
+    yield c
+    c.close()
+
+
+def moment(s, e, **kw):
+    return {"start_ms": s, "end_ms": e, "evidence": "x", "reason": "y", "uses": ["standalone"],
+            "quality": {"moment": 7}, **kw}
+
+
+def test_the_contract_rejects_bad_ranges_and_values_and_merges_overlaps():
+    ok = analysis.validate({"schema_version": 1, "moments": [moment(1000, 9000), moment(2000, 8000, quality={"moment": 3}),
+                                                            moment(20000, 30000)]}, 60000)
+    assert [(m["start_ms"], m["end_ms"]) for m in ok["moments"]] == [(1000, 9000), (20000, 30000)]  # one payoff once
+    for bad in ({"schema_version": 2, "moments": []},
+                {"schema_version": 1, "moments": [moment(0, 70000)]},           # past the end
+                {"schema_version": 1, "moments": [moment(5000, 5000)]},         # empty
+                {"schema_version": 1, "moments": [moment(0.5, 3000)]},          # not whole ms
+                {"schema_version": 1, "moments": [moment(0, 3000, quality={"moment": 11})]},
+                {"schema_version": 1, "moments": [moment(0, 3000, uses=["montage"])]},
+                {"schema_version": 1, "moments": []}):                          # nothing and no reason
+        with pytest.raises(analysis.AnalysisError):
+            analysis.validate(bad, 60000)
+    rejected = analysis.validate({"schema_version": 1, "moments": [], "rejection_reason": "all crowd noise"}, 60000)
+    assert rejected["moments"] == [] and rejected["rejection_reason"] == "all crowd noise"
+
+
+def test_local_analysis_finds_the_build_in_the_middle_not_the_start():
+    flat = [-20.0] * 240                       # 2 minutes, nothing happening...
+    bass, high = list(flat), list(flat)
+    for i in range(140, 176):                  # ...until 70-88 s: bass and crowd come up
+        bass[i] = -12.0
+        high[i] = -14.0
+    out = analysis.validate(analysis.local_moments({"full": flat, "bass": bass, "high": high}, 120000), 120000)
+    first = out["moments"][0]
+    assert 66000 <= first["start_ms"] <= 71000 and 86000 <= first["end_ms"] <= 92000
+    assert "Audio only" in first["evidence"] and first["quality"]["moment"] >= 7
+
+
+@needs_ffmpeg
+def test_run_is_cached_and_a_long_recording_gets_analysed_moments(conn, tmp_path):
+    src = make_video(tmp_path / "long.mov", 70, 300)
+    archive.ingest(conn, [item("long", "2024-05-01T21:30:00-04:00", 70)])
+    rid = clips.add(conn, "long", src)["rendition_id"]
+    first = analysis.run(conn, rid)
+    assert first["status"] == "ready" and not first["cached"]
+    assert analysis.run(conn, rid)["cached"]   # same file, same analyser: no second run
+    kinds = {m["origin"] for m in conn.execute("SELECT origin FROM moments")}
+    assert kinds == {"whole", "local-audio"}
+    [card] = clips.picks(conn, DAY)["cards"]
+    assert card["analyzed"] and card["duration_ms"] == 70000  # the analysed moment, not the whole-video one
+
+
+@needs_ffmpeg
+def test_one_tap_artist_survives_my_shows_reordering_the_bill(conn, tmp_path):
+    src = make_video(tmp_path / "v.mov", 9)
+    archive.ingest(conn, [item("v", "2024-05-01T21:30:00-04:00", 9)])
+    sid = conn.execute("SELECT id FROM shows").fetchone()["id"]
+    archive.confirm(conn, sid, artists=["Velvet Static", "Moth Parade"], venue="Union Transfer")
+    clips.add(conn, "v", src)
+    [card] = clips.picks(conn, DAY)["cards"]
+    assert "artist" not in card["facts"] and card["facts"]["bill"] == ["Velvet Static", "Moth Parade"]
+    assert not any("Moth" in o["text"] or "Velvet" in o["text"] for o in card["overlays"])
+    card = clips.assign_act(conn, card["moment_id"], "moth parade")
+    assert card["facts"]["artist"] == "Moth Parade" and card["facts"]["artist_source"] == "you"
+    assert card["facts"]["role"] == "opener" and any("Moth Parade" in o["text"] for o in card["overlays"])
+    # My shows reorders the bill (a new headliner first): the clip is still Moth Parade's
+    archive.confirm(conn, sid, artists=["Paper Lanterns", "Moth Parade", "Velvet Static"], venue="Union Transfer")
+    assert clips._clip_facts(conn, "v")["artist"] == "Moth Parade"
+    # ...and if Moth Parade leaves the bill, the clip goes back to unknown rather than someone else's
+    archive.confirm(conn, sid, artists=["Paper Lanterns", "Velvet Static"], venue="Union Transfer")
+    assert "artist" not in clips._clip_facts(conn, "v")
+    with pytest.raises(ValueError, match="isn't on this night's bill"):
+        clips.assign_act(conn, card["moment_id"], "Nobody Here")
+    assert "artist" not in clips.assign_act(conn, card["moment_id"], None)["facts"]
+
+
+def test_the_caption_bank_is_varied_and_only_uses_facts_it_has():
+    f = {"artist": "Velvet Static", "year": 2024, "venue": "Union Transfer", "city": "Philadelphia",
+         "show_date": "2024-05-01", "times_seen": 1, "time_number": 1, "artists_seen": 3}
+    lines = clip_copy.overlays(f)
+    assert len(lines) >= 20 and len({o["why"] for o in lines}) >= 5
+    text = " ".join(o["text"] for o in lines).lower()
+    for banned in ("best", "sold out", "first time", "tour", "song"):
+        assert banned not in text, banned  # no tour on record, no song named
+    generic = clip_copy.overlays({"year": 2024, "city": "Philadelphia"})
+    assert not any("Velvet" in o["text"] for o in generic) and len(generic) >= 8
+    assert len(clip_copy.descriptions(f)) >= 4
+    # two cards in one batch never lead with the same angle
+    cards = [{"overlays": clip_copy.arrange(clip_copy.overlays(f), seed, set())} for seed in range(4)]
+    clip_copy.lead_with_new_angle(cards)
+    assert len({c["overlays"][0]["why"] for c in cards}) == 4
+    # a line you posted lately sinks to the bottom
+    recent = {clip_copy._norm(lines[0]["text"])}
+    assert clip_copy.arrange(lines, 1, recent)[-1]["text"] == lines[0]["text"]

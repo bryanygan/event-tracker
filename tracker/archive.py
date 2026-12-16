@@ -285,10 +285,11 @@ def group(conn) -> dict:
         dups = _duplicates(cluster)
         dup_count += len(dups)
         for r in cluster:
-            # A clip that moved to another show loses its opener/headliner split.
+            # A clip that moved to another show loses its opener/headliner split and your per-clip act.
             conn.execute("""UPDATE media SET act_position = CASE WHEN show_id IS ? THEN act_position END,
+                                             act_artist = CASE WHEN show_id IS ? THEN act_artist END,
                                              show_id=?, duplicate_of=? WHERE uuid=?""",
-                         (show_id, show_id, dups.get(r["uuid"]), r["uuid"]))
+                         (show_id, show_id, show_id, dups.get(r["uuid"]), r["uuid"]))
     deleted, orphaned = 0, []
     for sid, show in shows.items():
         if sid in claimed:
@@ -540,7 +541,9 @@ def confirm(conn, show_id: int, *, pick: int | None = None, artists: list[str] |
 
     assigned = unassigned = 0
     order = sorted(starts.items(), key=lambda kv: kv[1])
-    for m in conn.execute("SELECT uuid, taken_local FROM media WHERE show_id=? AND removed=0", (show_id,)).fetchall():
+    named = {listening.artist_key(a["artist"]): pos for pos, a in enumerate(acts)}
+    for m in conn.execute("SELECT uuid, taken_local, act_artist FROM media WHERE show_id=? AND removed=0",
+                          (show_id,)).fetchall():
         if order:
             pos = None
             for p, start in order:
@@ -548,6 +551,12 @@ def confirm(conn, show_id: int, *, pick: int | None = None, artists: list[str] |
                     pos = p
         else:
             pos = 0 if len(acts) == 1 else None
+        if m["act_artist"]:  # you said which act this clip is: that wins over split times while they're on the bill
+            mine = named.get(listening.artist_key(m["act_artist"]))
+            if mine is None:
+                conn.execute("UPDATE media SET act_artist=NULL WHERE uuid=?", (m["uuid"],))
+            else:
+                pos = mine
         conn.execute("UPDATE media SET act_position=? WHERE uuid=?", (pos, m["uuid"]))
         if pos is None:
             unassigned += 1

@@ -86,11 +86,13 @@ export default function PostView() {
   )
 }
 
-function Card({ card: c, active, sound, setSound, onActive, say, reload }: {
+function Card({ card: initial, active, sound, setSound, onActive, say, reload }: {
   card: ClipCard; active: boolean; sound: boolean; setSound: (b: boolean) => void
   onActive: () => void; say: (t: Toast) => void; reload: () => void
 }) {
-  const [e, setE] = useState<Edits>(() => loadEdits(c))
+  const [c, setCard] = useState(initial)  // replaced when you say who's in it (new facts, new captions)
+  const [who, setWho] = useState(false)
+  const [e, setE] = useState<Edits>(() => loadEdits(initial))
   const [full, setFull] = useState(false)
   const [more, setMore] = useState(false)
   const [state, setState] = useState(c.state)
@@ -140,6 +142,14 @@ function Card({ card: c, active, sound, setSound, onActive, say, reload }: {
     if (video.current && !full) video.current.currentTime = start / 1000
   }
 
+  const setArtist = async (artist: string | null) => {
+    try {
+      const next = await api.setClipArtist(c.moment_id, artist)
+      setCard(next); setWho(false)
+      setE({ ...e, overlay: 0, description: 0 })  // the lines are rewritten for the new artist
+      say({ text: artist ? `Saved: this is ${artist}` : 'Artist cleared for this clip' })
+    } catch (err) { say({ text: (err as Error).message }) }
+  }
   const overlay = c.overlays[e.overlay]?.text ?? ''
   const description = c.descriptions[e.description] ?? ''
   const copy = async (text: string, what: string) => {
@@ -190,9 +200,32 @@ function Card({ card: c, active, sound, setSound, onActive, say, reload }: {
           {title ? <strong>{title}</strong> : <strong>From the camera roll</strong>}
           {state && <span className="pill new">{state}</span>}
         </div>
-        {!f.artist && f.bill && <p className="muted small">Artist not confirmed for this clip (that night: {f.bill.join(', ')}). Fix it in My shows.</p>}
+        {f.bill && f.bill.length > 0 && (!f.artist || who) && (
+          <div className="who">
+            <span className="small muted">{f.artist ? 'Who is this?' : 'Who is this? Tap to name the artist on this clip'}</span>
+            <div className="chips">
+              {f.bill.map((a) => (
+                <button key={a} className={a === f.artist ? 'chip on' : 'chip'} onClick={() => setArtist(a)}>{a}</button>
+              ))}
+              <button className="chip" onClick={() => setArtist(null)}>Not sure</button>
+            </div>
+          </div>
+        )}
+        {f.artist && f.bill && f.bill.length > 1 && !who && (
+          <button className="link small" onClick={() => setWho(true)}>Not {f.artist}?</button>
+        )}
         <p className="small">{c.analyzed ? c.reason : <><span className="pill">unanalyzed</span> {c.reason}</>}</p>
 
+        {c.other_moments.length > 0 && (
+          <div className="chips moments">
+            <span className="small muted">Moments in this recording:</span>
+            <button className={e.start === c.start_ms && e.end === c.end_ms ? 'chip on' : 'chip'} onClick={() => set(c.start_ms, c.end_ms)}>{fmt(c.start_ms)}</button>
+            {c.other_moments.map((m) => (
+              <button key={m.id} className={e.start === m.start_ms && e.end === m.end_ms ? 'chip on' : 'chip'} title={m.reason ?? ''}
+                      onClick={() => set(m.start_ms, m.end_ms)}>{fmt(m.start_ms)}</button>
+            ))}
+          </div>
+        )}
         <div className="range">
           <div className="range-times">
             <span>{fmt(e.start)}–{fmt(e.end)} of {fmt(c.duration_ms)}</span>

@@ -740,6 +740,16 @@ def archive_feedback(moment_id: int, body: ClipAction, c=Depends(get_db)):
                       request_key=body.request_key)
 
 
+class ClipArtist(BaseModel):
+    artist: str | None = None    # one of that night's acts; null = "not sure"
+
+
+@app.post("/api/archive/moments/{moment_id}/act")
+def archive_clip_act(moment_id: int, body: ClipArtist, c=Depends(get_db)):
+    """You say who's in this clip (one tap on the card). Returns the card with its new facts and captions."""
+    return _clip_call(clips.assign_act, c, moment_id, body.artist)
+
+
 @app.post("/api/archive/actions/{action_id}/undo")
 def archive_undo(action_id: int, c=Depends(get_db)):
     return _clip_call(clips.undo, c, action_id)

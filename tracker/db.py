@@ -614,6 +614,8 @@ CREATE TABLE IF NOT EXISTS media (
     labels TEXT,                    -- JSON: Apple's image labels
     show_id INTEGER REFERENCES shows(id) ON DELETE SET NULL,
     act_position INTEGER,           -- show_acts.position it belongs to; NULL = not split yet
+    act_artist TEXT,                -- you said which act this clip is (Post from Archive): kept by name, so it
+                                    -- survives the bill being reordered; wins over split times
     duplicate_of TEXT,              -- uuid of a longer video that started the same moment (a trimmed copy)
     removed INTEGER NOT NULL DEFAULT 0,     -- 1 = gone from the album in the latest manifest (kept, never deleted)
     first_seen TEXT NOT NULL,
@@ -657,6 +659,21 @@ CREATE TABLE IF NOT EXISTS moments (
 );
 
 -- The day's cards, so a refresh shows the same batch and "More picks" moves on.
+-- One analysis of one rendition (tracker/analysis.py), cached by fingerprint + provider + version. A corrupt
+-- response is status 'failed'; a valid "nothing worth posting" is 'ready' with a rejection_reason.
+CREATE TABLE IF NOT EXISTS analyses (
+    id INTEGER PRIMARY KEY,
+    rendition_id INTEGER NOT NULL REFERENCES renditions(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL,
+    provider TEXT NOT NULL,         -- local-audio, fixture, or a model
+    version INTEGER NOT NULL,
+    status TEXT NOT NULL,           -- ready, failed
+    error TEXT, summary TEXT, rejection_reason TEXT,
+    cost_usd REAL,                  -- for paid providers; 0/NULL locally
+    created_at TEXT NOT NULL,
+    UNIQUE (rendition_id, fingerprint, provider, version)
+);
+
 CREATE TABLE IF NOT EXISTS clip_picks (
     day TEXT NOT NULL,
     batch INTEGER NOT NULL,
@@ -733,6 +750,7 @@ _ADDED_COLUMNS = {
                           "links_checked_at": "TEXT"},
     "stories": {"origin": "TEXT NOT NULL DEFAULT 'news'"},
     "show_acts": {"role": "TEXT"},  # archive.py: headliner / opener / guest
+    "media": {"act_artist": "TEXT"},  # clips.py: your per-clip "which act is this?"
     # M8: an artist's own channel (artist_id = whose), and where a source came from (config, or musicbrainz links)
     "news_sources": {"artist_id": "INTEGER", "origin": "TEXT NOT NULL DEFAULT 'config'"},
 }
