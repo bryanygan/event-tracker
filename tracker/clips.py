@@ -130,7 +130,9 @@ _TONEMAP = ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hab
 
 
 def _video_filters(info: dict, tonemap: bool) -> str:
-    return (_TONEMAP + "," if tonemap and info.get("hdr") else "") + _short_side_scale()
+    """Shrink first, then convert: the tonemap works in 32-bit float per pixel, so at 540 wide it's ~4x cheaper.
+    (Converting at full 1080p made a 2-minute preview overrun the timeout on the N95.)"""
+    return _short_side_scale() + ("," + _TONEMAP if tonemap and info.get("hdr") else "")
 
 
 def _with_tonemap(make, info: dict) -> None:
