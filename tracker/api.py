@@ -752,13 +752,20 @@ def archive_feedback(moment_id: int, body: ClipAction, c=Depends(get_db)):
 class ClipSong(BaseModel):
     confirm: bool | None = None  # yes: the card's suggested song is right (captions may name it); no: it isn't
     title: str | None = None     # or: you type the song yourself
+    artist: str | None = None    # the song's artist, when you picked a suggestion
+
+
+@app.get("/api/archive/moments/{moment_id}/song-search")
+def archive_song_search(moment_id: int, q: str = "", c=Depends(get_db)):
+    """Autofill for the song box: that night's setlist first, then Deezer (the clip's artist's songs if known)."""
+    return _clip_call(clips.song_search, c, moment_id, q)
 
 
 @app.post("/api/archive/moments/{moment_id}/song")
 def archive_clip_song(moment_id: int, body: ClipSong, background: BackgroundTasks, c=Depends(get_db)):
     """Saved at once; this clip's written captions are redone after the response (they need a model call)."""
     if body.title is not None:
-        card = _clip_call(clips.name_song, c, moment_id, body.title, rewrite=False)
+        card = _clip_call(clips.name_song, c, moment_id, body.title, rewrite=False, artist=body.artist)
     elif body.confirm is not None:
         card = _clip_call(clips.decide_song, c, moment_id, body.confirm, rewrite=False)
     else:

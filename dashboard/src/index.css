@@ -328,3 +328,8 @@ table.bill button.copy { margin-right: 3px; }
 .chip:disabled:not(.pending) { opacity: 0.5; }
 .add-song { display: flex; gap: 6px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
 .add-song input { flex: 1; min-width: 160px; min-height: 36px; font-size: 1rem; }
+.song-suggestions { list-style: none; margin: 0 0 8px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); max-height: 260px; overflow-y: auto; }
+.song-suggestions li + li { border-top: 1px solid var(--line); }
+.song-suggestions li.muted { padding: 10px 12px; }
+.song-suggestions button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; min-height: 44px; padding: 8px 12px; background: none; border: 0; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.song-suggestions button:active { background: var(--line); }

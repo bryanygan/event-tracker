@@ -80,16 +80,23 @@ def _bill(conn, uuid: str) -> list[dict]:
     return [{"artist": r["artist"], "songs": json.loads(r["songs"] or "[]")} for r in rows]
 
 
+def _act_for(bill: list[dict], artist: str | None) -> str | None:
+    """The night's act a credit names ("A & B" and "A feat. B" credits count), or None."""
+    k = listening.artist_key(artist or "")
+    if not k:
+        return None
+    acts = {listening.artist_key(a["artist"]): a["artist"] for a in bill}
+    if k in acts:
+        return acts[k]
+    return next((name for key, name in acts.items() if key and key in k), None)
+
+
 def judge(hits: list[tuple[str, str]], bill: list[dict]) -> dict:
     """The answer from Shazam's hits [(artist, title)]: the most common hit that agrees with the night."""
     songs = {norm(s): (a["artist"], s) for a in bill for s in a["songs"]}
-    acts = {listening.artist_key(a["artist"]): a["artist"] for a in bill}
 
     def act_for(artist: str) -> str | None:
-        k = listening.artist_key(artist)
-        if k in acts:
-            return acts[k]
-        return next((name for key, name in acts.items() if key and key in k), None)  # "A & B" credits
+        return _act_for(bill, artist)
 
     best = None
     for (artist, title), n in Counter(hits).most_common():
@@ -251,10 +258,12 @@ def identify_new(conn, rendition_ids: list[int]) -> dict:
     return {k: dict(v) if isinstance(v, Counter) else v for k, v in out.items()}
 
 
-def set_song(conn, rendition_id: int, title: str) -> dict:
+def set_song(conn, rendition_id: int, title: str, artist: str | None = None) -> dict:
     """You name the song yourself (nothing was detected, or it was wrong). It's your answer, so it's confirmed.
-    The act is the clip's artist; if the clip has none yet, the act whose setlist has that song."""
+    `artist` is the song's artist when you picked a suggestion. The act is the clip's artist; if the clip has none
+    yet, the act that artist names, else the act whose setlist has that song."""
     title = " ".join((title or "").split())[:120]
+    artist = " ".join((artist or "").split())[:120] or None
     if not title:
         raise ValueError("type the song's name")
     r = conn.execute("SELECT * FROM renditions WHERE id=?", (rendition_id,)).fetchone()
@@ -264,12 +273,13 @@ def set_song(conn, rendition_id: int, title: str) -> dict:
     if not bill:
         raise ValueError("confirm this night in My shows first")
     on_list = {norm(s): (a["artist"], s) for a in bill for s in a["songs"]}
-    clip_act = conn.execute("""SELECT a.artist FROM media m JOIN show_acts a ON a.show_id = m.show_id
-                               AND a.position = m.act_position WHERE m.uuid=?""", (r["uuid"],)).fetchone()
-    if norm(title) in on_list and (clip_act is None or on_list[norm(title)][0] == clip_act["artist"]):
-        act, title = on_list[norm(title)]  # the setlist's spelling
-    elif clip_act:
-        act = clip_act["artist"]
+    clip_act = _clip_act(conn, r["uuid"])
+    named = _act_for(bill, artist)
+    listed = on_list.get(norm(title))
+    if listed and listed[0] == (clip_act or named or listed[0]):
+        act, title = listed  # the setlist's spelling
+    elif clip_act or named:
+        act = clip_act or named
     elif len(bill) == 1:
         act = bill[0]["artist"]
     else:
@@ -279,10 +289,89 @@ def set_song(conn, rendition_id: int, title: str) -> dict:
                     ON CONFLICT (rendition_id, fingerprint) DO UPDATE SET title=excluded.title, artist=excluded.artist,
                       act=excluded.act, on_setlist=excluded.on_setlist, status='confirmed', provider='you',
                       checked_at=excluded.checked_at""",
-                 (rendition_id, r["fingerprint"], title, act, act, int(norm(title) in on_list), now_iso()))
+                 (rendition_id, r["fingerprint"], title, artist or act, act, int(norm(title) in on_list), now_iso()))
     conn.commit()
     decide(conn, rendition_id, True)  # names the clip's artist too, if it had none
     return song_for(conn, rendition_id)
+
+
+def _clip_act(conn, uuid: str) -> str | None:
+    row = conn.execute("""SELECT a.artist FROM media m JOIN show_acts a ON a.show_id = m.show_id
+                          AND a.position = m.act_position WHERE m.uuid=?""", (uuid,)).fetchone()
+    return row["artist"] if row else None
+
+
+_deezer = None
+_search_cache: dict[tuple, list[dict]] = {}
+
+
+def _deezer_client():
+    global _deezer
+    if _deezer is None:
+        from .fetchers.deezer import DeezerClient
+        _deezer = DeezerClient(min_interval=0.05)
+    return _deezer
+
+
+def _remote(kind: str, arg: str) -> list[dict]:
+    """Deezer, cached for this process (typing the same letters again, or another card of the same act, is free)."""
+    key = (kind, arg.casefold())
+    if key not in _search_cache:
+        client = _deezer_client()
+        if kind == "top":
+            found = client.find_artist(arg)
+            _search_cache[key] = client.top_tracks(found["id"]) if found else []
+        else:
+            _search_cache[key] = client.search_tracks(arg)
+        if len(_search_cache) > 500:
+            _search_cache.pop(next(iter(_search_cache)))
+    return _search_cache[key]
+
+
+def search_songs(conn, rendition_id: int, q: str, limit: int = 12) -> list[dict]:
+    """Suggestions as you type a song: [{title, artist, source}] where source is "setlist" (that night's setlist.fm)
+    or "search" (Deezer). Clip's artist known: their setlist, then their songs matching what you typed (their top
+    songs before you type). Unknown: the night's setlists, then any song, the night's acts first. A Deezer failure
+    just leaves the setlist suggestions."""
+    r = conn.execute("SELECT uuid FROM renditions WHERE id=?", (rendition_id,)).fetchone()
+    if r is None:
+        raise LookupError("no such video")
+    q = " ".join((q or "").split())[:80]
+    bill = _bill(conn, r["uuid"])
+    act = _clip_act(conn, r["uuid"])
+    want = norm(q)
+    out: list[dict] = []
+    for a in bill:
+        if act and a["artist"] != act:
+            continue
+        for song in a["songs"]:
+            n = norm(song)
+            if not want or want in n:
+                out.append({"title": song, "artist": a["artist"], "source": "setlist", "_rank": (not n.startswith(want))})
+    out.sort(key=lambda x: x["_rank"])
+
+    found: list[dict] = []
+    try:
+        if act:
+            found = [t for t in (_remote("search", f"{act} {q}") if q else _remote("top", act))
+                     if _act_for([{"artist": act}], t["artist"])]
+        elif len(want) >= 2:
+            for a in bill[:3]:  # a night's acts first: "{act} {what you typed}"
+                found += [t for t in _remote("search", f"{a['artist']} {q}") if _act_for([a], t["artist"])]
+            found += _remote("search", q)
+    except requests.RequestException as exc:
+        log.info("song search failed for %r: %s", q, exc)
+    out += [{**t, "source": "search"} for t in found]
+
+    seen, result = set(), []
+    for item in out:
+        k = (norm(item["title"]), listening.artist_key(item["artist"]))
+        if k in seen or not item["title"]:
+            continue
+        seen.add(k)
+        item.pop("_rank", None)
+        result.append(item)
+    return result[:limit]
 
 
 def setlist_for(conn, uuid: str) -> list[str]:

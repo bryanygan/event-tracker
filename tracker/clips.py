@@ -595,16 +595,26 @@ def undo(conn, action_id: int) -> dict:
     return dict(conn.execute("SELECT * FROM clip_actions WHERE id=?", (action_id,)).fetchone())
 
 
-def name_song(conn, moment_id: int, title: str, rewrite: bool = True) -> dict:
-    """You type the song (none detected, or the suggestion was wrong). Returns the updated card."""
+def name_song(conn, moment_id: int, title: str, rewrite: bool = True, artist: str | None = None) -> dict:
+    """You type the song (none detected, or the suggestion was wrong), or pick a suggestion (with its artist).
+    Returns the updated card."""
     from . import songid
     row = conn.execute("SELECT rendition_id FROM moments WHERE id=?", (moment_id,)).fetchone()
     if row is None:
         raise LookupError("no such moment")
-    songid.set_song(conn, row["rendition_id"], title)
+    songid.set_song(conn, row["rendition_id"], title, artist)
     if rewrite:
         _rewrite(conn, moment_id)
     return _card(conn, moment_id)
+
+
+def song_search(conn, moment_id: int, q: str) -> list[dict]:
+    """Suggestions for the card's song box (songid.search_songs)."""
+    from . import songid
+    row = conn.execute("SELECT rendition_id FROM moments WHERE id=?", (moment_id,)).fetchone()
+    if row is None:
+        raise LookupError("no such moment")
+    return songid.search_songs(conn, row["rendition_id"], q)
 
 
 def decide_song(conn, moment_id: int, confirm: bool, rewrite: bool = True) -> dict:

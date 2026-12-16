@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type ClipActionKind, type ClipCard, type Picks } from '../api'
+import { api, type ClipActionKind, type ClipCard, type Picks, type SongSuggestion } from '../api'
 
 // Post from Archive: open, play, adjust, copy, save the clip. Built for one hand on a phone.
 // Your edits (range, chosen lines) survive a trip to TikTok and back: they're kept on this device per moment.
@@ -86,6 +86,51 @@ export default function PostView() {
   )
 }
 
+// The song box: suggestions as you type (the night's setlist first, then the artist's songs, or any song if the
+// clip's artist isn't known yet). Tapping one saves it with its artist; Save keeps exactly what you typed.
+function SongBox({ momentId, artist, saving, busy, onPick, onCancel }: {
+  momentId: number; artist: string | null; saving: boolean; busy: boolean
+  onPick: (title: string, artist?: string) => void; onCancel: () => void
+}) {
+  const [text, setText] = useState('')
+  const [items, setItems] = useState<SongSuggestion[]>([])
+  const [loading, setLoading] = useState(false)
+  useEffect(() => {
+    const ctl = new AbortController()
+    setLoading(true)
+    const t = setTimeout(() => {
+      api.songSearch(momentId, text.trim(), ctl.signal)
+        .then((found) => { setItems(found); setLoading(false) })
+        .catch(() => { if (!ctl.signal.aborted) setLoading(false) })
+    }, text ? 250 : 0)
+    return () => { clearTimeout(t); ctl.abort() }
+  }, [momentId, text])
+  return (
+    <div className="add-song-box">
+      <form className="add-song" onSubmit={(ev) => { ev.preventDefault(); if (text.trim()) onPick(text) }}>
+        <input value={text} autoFocus enterKeyHint="search" autoComplete="off" autoCorrect="off"
+               placeholder={artist ? `A ${artist} song` : 'Song or artist'} onChange={(ev) => setText(ev.target.value)} />
+        <button type="submit" className={saving ? 'chip pending' : 'chip'} disabled={busy || !text.trim()}>
+          {saving ? 'Saving…' : 'Save'}</button>
+        <button type="button" className="link small" onClick={onCancel}>cancel</button>
+      </form>
+      {(items.length > 0 || loading) && (
+        <ul className="song-suggestions" aria-busy={loading}>
+          {items.map((it) => (
+            <li key={it.title + '\t' + it.artist}>
+              <button type="button" disabled={busy} onClick={() => onPick(it.title, it.artist)}>
+                <span>{it.title}</span>
+                <span className="muted small">{it.artist}{it.source === 'setlist' ? ' · on the setlist' : ''}</span>
+              </button>
+            </li>
+          ))}
+          {loading && items.length === 0 && <li className="muted small">Searching…</li>}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function Card({ card: initial, active, sound, setSound, onActive, say, reload }: {
   card: ClipCard; active: boolean; sound: boolean; setSound: (b: boolean) => void
   onActive: () => void; say: (t: Toast) => void; reload: () => void
@@ -94,7 +139,6 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
   const [who, setWho] = useState(false)
   const [pending, setPending] = useState<string | null>(null)  // the chip you just tapped, until it's saved
   const [addingSong, setAddingSong] = useState(false)
-  const [songText, setSongText] = useState('')
   const [e, setE] = useState<Edits>(() => loadEdits(initial))
   const [full, setFull] = useState(false)
   const [more, setMore] = useState(false)
@@ -145,11 +189,11 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
     if (video.current && !full) video.current.currentTime = start / 1000
   }
 
-  const nameSong = async (title: string) => {
+  const nameSong = async (title: string, artist?: string) => {
     setPending('s:name')
     try {
-      const next = await api.nameClipSong(c.moment_id, title.trim())
-      setCard(next); setAddingSong(false); setSongText('')
+      const next = await api.nameClipSong(c.moment_id, title.trim(), artist)
+      setCard(next); setAddingSong(false)
       setE({ ...e, overlay: 0, description: 0 })
       say({ text: `Saved: ${next.song?.title ?? title}` })
     } catch (err) { say({ text: (err as Error).message }) }
@@ -262,14 +306,8 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
         )}
         {f.bill && (!c.song || c.song.status === 'rejected') && (
           addingSong ? (
-            <form className="add-song" onSubmit={(ev) => { ev.preventDefault(); nameSong(songText) }}>
-              <input list={`setlist-${c.moment_id}`} value={songText} autoFocus placeholder="Song name"
-                     onChange={(ev) => setSongText(ev.target.value)} />
-              <datalist id={`setlist-${c.moment_id}`}>{c.setlist.map((s) => <option key={s} value={s} />)}</datalist>
-              <button type="submit" className={pending === 's:name' ? 'chip pending' : 'chip'}
-                      disabled={pending !== null || !songText.trim()}>{pending === 's:name' ? 'Saving…' : 'Save'}</button>
-              <button type="button" className="link small" onClick={() => setAddingSong(false)}>cancel</button>
-            </form>
+            <SongBox momentId={c.moment_id} artist={f.artist ?? null} saving={pending === 's:name'} busy={pending !== null}
+                     onPick={nameSong} onCancel={() => setAddingSong(false)} />
           ) : (
             <button className="link small" onClick={() => setAddingSong(true)}>+ Add the song</button>
           )

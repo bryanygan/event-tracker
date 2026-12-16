@@ -464,6 +464,8 @@ export type ShowSaved = { acts: string[]; venue: string | null; assigned: number
 
 // Post from Archive (tracker/clips.py): a playable moment from your own footage, ranges in whole milliseconds.
 export type ClipLine = { key: string; text: string; why: string }
+export type SongSuggestion = { title: string; artist: string; source: 'setlist' | 'search' }
+
 export type ClipCard = {
   moment_id: number; rendition_id: number; version: 'original' | 'edited'
   preview_url: string; poster_url: string
@@ -591,6 +593,7 @@ const staticApi = {
   setClipArtist: readOnly,
   decideClipSong: readOnly,
   nameClipSong: readOnly,
+  songSearch: async (_momentId: number, _q: string, _signal?: AbortSignal): Promise<SongSuggestion[]> => [],
 }
 
 const liveApi = {
@@ -685,8 +688,11 @@ const liveApi = {
     req<ClipCard>(`/api/archive/moments/${momentId}/act`, { method: 'POST', body: JSON.stringify({ artist }) }),
   decideClipSong: (momentId: number, confirm: boolean) =>
     req<ClipCard>(`/api/archive/moments/${momentId}/song`, { method: 'POST', body: JSON.stringify({ confirm }) }),
-  nameClipSong: (momentId: number, title: string) =>
-    req<ClipCard>(`/api/archive/moments/${momentId}/song`, { method: 'POST', body: JSON.stringify({ title }) }),
+  nameClipSong: (momentId: number, title: string, artist?: string) =>
+    req<ClipCard>(`/api/archive/moments/${momentId}/song`, { method: 'POST', body: JSON.stringify({ title, artist }) }),
+  // as you type a song: that night's setlist first, then Deezer (the clip's artist's songs when known)
+  songSearch: (momentId: number, q: string, signal?: AbortSignal) =>
+    req<SongSuggestion[]>(`/api/archive/moments/${momentId}/song-search?q=${encodeURIComponent(q)}`, { signal }),
 }
 
 export const api: typeof liveApi = STATIC ? { ...staticApi, publish: readOnly } : liveApi

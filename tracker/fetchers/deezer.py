@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -29,9 +30,16 @@ SEARCH_URL = "https://api.deezer.com/search/artist"
 ALBUMS_URL = "https://api.deezer.com/artist/{}/albums"
 ARTIST_URL = "https://api.deezer.com/artist/{}"
 GENRES_URL = "https://api.deezer.com/genre"
+TRACKS_URL = "https://api.deezer.com/search/track"
+TOP_URL = "https://api.deezer.com/artist/{}/top"
 REFRESH_DAYS = 14
 MAX_LOOKUPS_PER_RUN = 600  # covers every headliner on a first fill (~1.5 min)
 MIN_SECONDS_BETWEEN_CALLS = 0.15
+
+
+def _track(t: dict) -> dict:
+    title = re.sub(r"\s*[(\[](?:feat|ft|with)\b[^)\]]*[)\]]", "", t.get("title_short") or t["title"], flags=re.I)
+    return {"title": title.strip(), "artist": (t.get("artist") or {}).get("name") or ""}
 
 
 def popularity_from_fans(fans: int | None) -> int | None:
@@ -73,6 +81,16 @@ class DeezerClient:
         target = name.casefold().strip()
         exact = [a for a in body.get("data", []) if a.get("name", "").casefold().strip() == target]
         return max(exact, key=lambda a: a.get("nb_fan") or 0) if exact else None
+
+    def search_tracks(self, q: str, limit: int = 15) -> list[dict]:
+        """Track search as you type (Post from Archive's song box): [{title, artist}], most popular first.
+        Deezer's artist:"..." filter returns nothing lately, so callers put the artist's name in the query."""
+        body = self._get(TRACKS_URL, {"q": q, "limit": limit}, q)
+        return [_track(t) for t in (body or {}).get("data", []) if t.get("title")]
+
+    def top_tracks(self, artist_id: int, limit: int = 25) -> list[dict]:
+        body = self._get(TOP_URL.format(artist_id), {"limit": limit}, artist_id)
+        return [_track(t) for t in (body or {}).get("data", []) if t.get("title")]
 
     def fans(self, artist_id: int) -> int | None:
         """The artist's current fan count (momentum snapshots, tracker/discovery.py)."""

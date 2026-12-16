@@ -288,6 +288,50 @@ def test_you_can_name_a_song_yourself(conn, tmp_path):
         clips.name_song(conn, card["moment_id"], "   ")
 
 
+@needs_ffmpeg
+def test_song_box_suggests_the_setlist_then_the_artists_songs_and_a_pick_names_the_act(conn, tmp_path, monkeypatch):
+    import requests
+    from tracker import songid
+    src = make_video(tmp_path / "v.mov", 9)
+    archive.ingest(conn, [item("v", "2024-05-01T21:30:00-04:00", 9)])
+    sid = conn.execute("SELECT id FROM shows").fetchone()["id"]
+    archive.confirm(conn, sid, artists=["Velvet Static", "Moth Parade"], venue="Union Transfer")
+    conn.execute("UPDATE show_acts SET songs=? WHERE artist='Velvet Static'", (json.dumps(["Glass Hour", "Night Swim"]),))
+    clips.add(conn, "v", src)
+    [card] = clips.picks(conn, DAY)["cards"]
+    asked = []
+    catalog = {"Moth Parade": [("Paper Lanterns", "Moth Parade"), ("Paper Moon", "Someone Else")],
+               "Velvet Static": [("Glass Hour", "Velvet Static"), ("Glasswork", "Velvet Static")]}
+
+    def fake(kind, arg):
+        asked.append((kind, arg))
+        if arg == "boom":
+            raise requests.RequestException("down")
+        typed = arg.split()[-1].lower()
+        hits = [t for k, v in catalog.items() for t in v
+                if kind == "top" and k == arg or kind == "search" and arg.startswith(k) and t[0].lower().startswith(typed)]
+        if kind == "search" and not any(arg.startswith(k) for k in catalog):
+            hits = [("Paper Moon", "Someone Else"), ("Paper Lanterns", "Moth Parade")]
+        return [{"title": t, "artist": a} for t, a in hits]
+    monkeypatch.setattr(songid, "_remote", fake)
+
+    # artist unknown: the night's setlists, then each act's songs, then anything; deduped
+    found = clips.song_search(conn, card["moment_id"], "")
+    assert [f["title"] for f in found] == ["Glass Hour", "Night Swim"] and asked == []  # nothing typed: no search
+    found = clips.song_search(conn, card["moment_id"], "pa")
+    assert found[0] == {"title": "Paper Lanterns", "artist": "Moth Parade", "source": "search"}
+    assert ("Paper Moon", "Someone Else") in [(f["title"], f["artist"]) for f in found] and len(found) == 2
+    assert clips.song_search(conn, card["moment_id"], "boom") == []  # Deezer down: just the setlist (none match)
+    # picking a suggestion by an act on the bill says who's in the clip
+    card = clips.name_song(conn, card["moment_id"], "Paper Lanterns", artist="Moth Parade")
+    assert card["facts"]["artist"] == "Moth Parade" and card["song"]["title"] == "Paper Lanterns"
+    # artist known: their setlist (none for Moth Parade), their top songs before you type, only their songs after
+    asked.clear()
+    assert [f["title"] for f in clips.song_search(conn, card["moment_id"], "")] == ["Paper Lanterns"]
+    assert asked == [("top", "Moth Parade")]
+    assert [f["artist"] for f in clips.song_search(conn, card["moment_id"], "pap")] == ["Moth Parade"]
+
+
 def test_import_runs_shazam_then_acrcloud_only_on_its_misses(conn, monkeypatch):
     from tracker import config, songid
     monkeypatch.setattr(config, "ARCHIVE_SONGID_ON_IMPORT", True)
