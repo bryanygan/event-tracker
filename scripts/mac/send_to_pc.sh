@@ -17,9 +17,9 @@ TS=/Applications/Tailscale.app/Contents/MacOS/Tailscale; [[ -x $TS ]] || TS=$(co
 host=$(ssh -G minipc | awk '/^hostname /{print $2}')
 
 echo "warming up a direct Tailscale path..."
-for i in {1..10}; do
+for i in {1..30}; do
   if "$TS" ping -c 1 "$host" 2>/dev/null | grep -q "via [0-9\[]"; then echo "direct"; break; fi
-  [[ $i == 10 ]] && echo "still relayed: copying anyway (slower)"
+  [[ $i == 30 ]] && echo "still relayed: copying anyway (slower)"
   sleep 1
 done
 
