@@ -32,6 +32,7 @@ log = logging.getLogger(__name__)
 SCHEMA_VERSION = 1
 USES = {"standalone", "b_roll"}
 QUALITY_KEYS = ("moment", "audio", "visual", "opening", "caption_potential")
+OVERSHOOT_MS = 1500  # models round a payoff at the very end slightly past it (seen: 70-620 ms)
 LOCAL = "local-audio"
 LOCAL_VERSION = 2
 
@@ -63,11 +64,16 @@ def validate(body: dict, duration_ms: int) -> dict:
     moments = body.get("moments")
     if not isinstance(moments, list) or len(moments) > 3:
         raise AnalysisError("moments must be a list of at most three")
-    out = []
+    out, dropped = [], []
     for m in moments:
         s, e = m.get("start_ms"), m.get("end_ms")
-        if not all(isinstance(x, int) and not isinstance(x, bool) for x in (s, e)) or not 0 <= s < e <= duration_ms:
-            raise AnalysisError(f"bad range {s}-{e} for a {duration_ms} ms video")
+        if not all(isinstance(x, int) and not isinstance(x, bool) for x in (s, e)):
+            raise AnalysisError(f"bad range {s}-{e}: not whole milliseconds")
+        if duration_ms < e <= duration_ms + OVERSHOOT_MS:  # a payoff that runs to the very end: trim, don't reject
+            e = duration_ms
+        if not 0 <= s < e <= duration_ms:  # a range outside the video: drop that moment, keep the others
+            dropped.append(f"{s}-{e}")
+            continue
         q = m.get("quality") or {}
         if not isinstance(q, dict) or any(k not in QUALITY_KEYS for k in q) \
                 or any(not isinstance(v, (int, float)) or isinstance(v, bool) or not 0 <= v <= 10 for v in q.values()):
@@ -84,6 +90,8 @@ def validate(body: dict, duration_ms: int) -> dict:
     for m in out:
         if all(m["end_ms"] <= k["start_ms"] or m["start_ms"] >= k["end_ms"] for k in kept):
             kept.append(m)
+    if not kept and dropped:
+        raise AnalysisError(f"bad range {', '.join(dropped)} for a {duration_ms} ms video")
     if not kept and not body.get("rejection_reason"):
         raise AnalysisError("no moments and no rejection_reason")
     return {"summary": str(body.get("summary") or "")[:300], "moments": kept,

@@ -31,7 +31,7 @@ def test_the_contract_rejects_bad_ranges_and_values_and_merges_overlaps():
                                                             moment(20000, 30000)]}, 60000)
     assert [(m["start_ms"], m["end_ms"]) for m in ok["moments"]] == [(1000, 9000), (20000, 30000)]  # one payoff once
     for bad in ({"schema_version": 2, "moments": []},
-                {"schema_version": 1, "moments": [moment(0, 70000)]},           # past the end
+                {"schema_version": 1, "moments": [moment(0, 62000)]},           # well past the end
                 {"schema_version": 1, "moments": [moment(5000, 5000)]},         # empty
                 {"schema_version": 1, "moments": [moment(0.5, 3000)]},          # not whole ms
                 {"schema_version": 1, "moments": [moment(0, 3000, quality={"moment": 11})]},
@@ -39,6 +39,9 @@ def test_the_contract_rejects_bad_ranges_and_values_and_merges_overlaps():
                 {"schema_version": 1, "moments": []}):                          # nothing and no reason
         with pytest.raises(analysis.AnalysisError):
             analysis.validate(bad, 60000)
+    # a payoff rounded just past the end is trimmed; an impossible range is dropped, the rest kept
+    fixed = analysis.validate({"schema_version": 1, "moments": [moment(50000, 60600), moment(70000, 80000)]}, 60000)
+    assert [(m["start_ms"], m["end_ms"]) for m in fixed["moments"]] == [(50000, 60000)]
     rejected = analysis.validate({"schema_version": 1, "moments": [], "rejection_reason": "all crowd noise"}, 60000)
     assert rejected["moments"] == [] and rejected["rejection_reason"] == "all crowd noise"
 
