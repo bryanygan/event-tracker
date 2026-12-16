@@ -433,6 +433,25 @@ def _find_act(acts: list[dict], name: str) -> int:
     raise ValueError(f"{name!r} isn't one of this show's acts: {[a['artist'] for a in acts]}")
 
 
+ROLES = ("headliner", "opener", "guest")  # in billing order: positions follow it
+
+
+def _apply_roles(acts: list[dict], roles: dict[str, str] | None) -> list[dict]:
+    """Each act's role: the one you gave, else first = headliner and the rest openers. Acts are then reordered
+    headliners, openers, guests (keeping their order within each), so position 0 is always a headliner."""
+    given = {}
+    for name, role in (roles or {}).items():
+        role = role.strip().lower().replace("co-headliner", "headliner").replace("special guest", "guest")
+        if role not in ROLES:
+            raise ValueError(f"role for {name!r} must be one of {', '.join(ROLES)}")
+        given[_find_act(acts, name)] = role
+    for i, act in enumerate(acts):
+        act["role"] = given.get(i, "headliner" if i == 0 else "opener")
+    if not any(a["role"] == "headliner" for a in acts):
+        raise ValueError("at least one act has to be the headliner")
+    return sorted(acts, key=lambda a: ROLES.index(a["role"]))
+
+
 def _typed_act(name: str) -> dict:
     return {"artist": name.strip(), "mbid": None, "setlist_id": None, "url": None, "tour": None, "songs": []}
 
@@ -470,11 +489,13 @@ def _acts_from_list(conn, show, number: int) -> tuple[list[dict], str | None]:
 
 def confirm(conn, show_id: int, *, pick: int | None = None, artists: list[str] | None = None,
             venue: str | None = None, headliner: str | None = None, splits: dict[str, str] | None = None,
-            rating: int | None = None, notes: str | None = None, from_list: int | None = None) -> dict:
+            rating: int | None = None, notes: str | None = None, from_list: int | None = None,
+            roles: dict[str, str] | None = None) -> dict:
     """Confirm a whole show. Either pick a setlist.fm candidate (1 = the first listed), take a night from your own
     list (from_list: its L number, or 0 for the one night it can only be), or name the acts yourself, headliner
-    first. splits: {act: "HH:MM"} = clips from that time on are that act's; without splits, a one-act
-    show gets every clip and a multi-act show leaves them unassigned until you split it."""
+    first. roles: {act: headliner|opener|guest} where the billing isn't "first headlines, the rest open" (a joint
+    show, a surprise guest). splits: {act: "HH:MM"} = clips from that time on are that act's; without splits, a
+    one-act show gets every clip and a multi-act show leaves them unassigned until you split it."""
     show = conn.execute("SELECT * FROM shows WHERE id=?", (show_id,)).fetchone()
     if show is None:
         raise ValueError(f"no show {show_id}")
@@ -499,14 +520,15 @@ def confirm(conn, show_id: int, *, pick: int | None = None, artists: list[str] |
         venue_name = venue or cands[n - 1]["venue"]
     if headliner:
         acts.insert(0, acts.pop(_find_act(acts, headliner)))
+    acts = _apply_roles(acts, roles)
     starts = {_find_act(acts, name): split_time(show["show_date"], hhmm) for name, hhmm in (splits or {}).items()}
 
     conn.execute("DELETE FROM show_acts WHERE show_id=?", (show_id,))
     for pos, act in enumerate(acts):
         conn.execute("""INSERT INTO show_acts (show_id, position, artist, mbid, setlistfm_id, setlistfm_url, tour,
-                        songs, starts_local) VALUES (?,?,?,?,?,?,?,?,?)""",
+                        songs, starts_local, role) VALUES (?,?,?,?,?,?,?,?,?,?)""",
                      (show_id, pos, act["artist"], act.get("mbid"), act.get("setlist_id"), act.get("url"),
-                      act.get("tour"), json.dumps(act.get("songs") or []), starts.get(pos)))
+                      act.get("tour"), json.dumps(act.get("songs") or []), starts.get(pos), act["role"]))
 
     assigned = unassigned = 0
     order = sorted(starts.items(), key=lambda kv: kv[1])
@@ -533,7 +555,8 @@ def confirm(conn, show_id: int, *, pick: int | None = None, artists: list[str] |
         marked += conn.execute("UPDATE artist_identities SET seen_live=1 WHERE key=? AND seen_live=0",
                                (listening.artist_key(act["artist"]),)).rowcount
     conn.commit()
-    return {"acts": [a["artist"] for a in acts], "venue": venue_name, "assigned": assigned,
+    return {"acts": [a["artist"] + ("" if a["role"] == "opener" or (a["role"] == "headliner" and i == 0) else f" ({a['role']})")
+                     for i, a in enumerate(acts)], "venue": venue_name, "assigned": assigned,
             "unassigned": unassigned, "seen_live_marked": marked}
 
 
@@ -610,14 +633,18 @@ def print_show(conn, show_id: int) -> None:
             print(f"    {b.describe()}")
 
 
-def _splits(values: list[str] | None) -> dict[str, str]:
+def _pairs(values: list[str] | None, flag: str, what: str) -> dict[str, str]:
     out = {}
     for v in values or []:
-        name, sep, hhmm = v.rpartition("=")
+        name, sep, value = v.rpartition("=")
         if not sep or not name.strip():
-            raise SystemExit(f'--split takes "Artist=HH:MM", got {v!r}')
-        out[name.strip()] = hhmm
+            raise SystemExit(f'{flag} takes "Artist={what}", got {v!r}')
+        out[name.strip()] = value
     return out
+
+
+def _splits(values: list[str] | None) -> dict[str, str]:
+    return _pairs(values, "--split", "HH:MM")
 
 
 def main(argv=None) -> None:
@@ -647,6 +674,9 @@ def main(argv=None) -> None:
     p.add_argument("--venue")
     p.add_argument("--headliner", help="which candidate act headlined, if not the one listed first")
     p.add_argument("--split", action="append", help='"Artist=HH:MM": clips from then on are that act\'s (repeat)')
+    p.add_argument("--role", action="append",
+                   help='"Artist=headliner|opener|guest" when it isn\'t first-headlines-rest-open: a joint show '
+                        '(two headliners), a special guest (repeat)')
     p.add_argument("--rating", type=int, help="your 1-5")
     p.add_argument("--note", help="your words about the night")
     p = sub.add_parser("skip", help="not a concert")
@@ -669,7 +699,8 @@ def main(argv=None) -> None:
             elif args.cmd == "confirm":
                 result = confirm(conn, args.id, pick=args.pick, artists=args.artist, venue=args.venue,
                                  headliner=args.headliner, splits=_splits(args.split), rating=args.rating,
-                                 notes=args.note, from_list=args.from_list)
+                                 notes=args.note, from_list=args.from_list,
+                                 roles=_pairs(args.role, "--role", "headliner|opener|guest"))
                 print(json.dumps(result, indent=1, ensure_ascii=False))
             elif args.cmd == "skip":
                 skip(conn, args.id)

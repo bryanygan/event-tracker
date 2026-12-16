@@ -25,12 +25,12 @@ def conn():
     c.close()
 
 
-def night(conn, day, acts, rating=None, notes=None, n=4, venue="Union Transfer"):
+def night(conn, day, acts, rating=None, notes=None, n=4, venue="Union Transfer", roles=None):
     """A confirmed night: n clips from 21:00 local, acts headliner first."""
     archive.ingest(conn, [clip(f"{day}-{i}", f"{day}T21:{i * 5:02d}:00-04:00", favorite=i == 2, duration=20 + i)
                           for i in range(n)], full_album=False)
     sid = conn.execute("SELECT id FROM shows WHERE show_date=?", (day,)).fetchone()["id"]
-    archive.confirm(conn, sid, artists=acts, venue=venue, rating=rating, notes=notes)
+    archive.confirm(conn, sid, artists=acts, venue=venue, rating=rating, notes=notes, roles=roles)
     return sid
 
 
@@ -77,6 +77,37 @@ def test_one_returning_idea_per_upcoming_show_even_with_its_openers_filmed(conn)
                                   support=("Moth Parade", "Paper Lanterns"))])
     ideas = [i for i in ai.ideas(conn, date(2026, 12, 15)) if i["facts"]["format"] == "archive_returning"]
     assert [i["facts"]["artist"] for i in ideas] == ["Velvet Static"]
+
+
+def test_roles_reorder_the_bill_and_a_guest_is_never_an_opener(conn):
+    sid = night(conn, "2023-12-10", ["Moth Parade", "Velvet Static", "Paper Lanterns"], rating=5,
+                roles={"Velvet Static": "headliner", "Moth Parade": "opener", "Paper Lanterns": "guest"})
+    rows = conn.execute("SELECT artist, role FROM show_acts WHERE show_id=? ORDER BY position", (sid,)).fetchall()
+    assert [tuple(r) for r in rows] == [("Velvet Static", "headliner"), ("Moth Parade", "opener"),
+                                        ("Paper Lanterns", "guest")]
+    acts = ai.seen_acts(conn)
+    guest = ai._facts(conn, acts[2], "archive_throwback", acts, date(2026, 1, 1))
+    texts = [c["text"] for c in ai.captions(guest)]
+    assert "Paper Lanterns came out as a special guest at Velvet Static's show in 2023" in texts
+    assert not any("opener" in t or "best performance" in t for t in texts)
+    # the night's clips aren't split by act, so they're mostly the headliner's: no idea about the guest
+    assert not ai._with_clips(guest)
+    with pytest.raises(ValueError, match="must be one of"):
+        archive.confirm(conn, sid, artists=["Velvet Static"], roles={"Velvet Static": "dj"})
+
+
+def test_a_joint_show_names_both_headliners(conn):
+    night(conn, "2024-12-18", ["Velvet Static", "Moth Parade"],
+          roles={"Velvet Static": "headliner", "Moth Parade": "co-headliner"})
+    acts = ai.seen_acts(conn)
+    assert [a["role"] for a in acts] == ["headliner", "headliner"]
+    [idea] = [i for i in ai.ideas(conn, date(2026, 12, 15)) if i["facts"]["format"] == "archive_anniversary"]
+    f = idea["facts"]
+    assert ai.captions(f)[0]["text"] == "2 years ago today i was at Velvet Static & Moth Parade"
+    assert idea["title"].startswith("2 years since Velvet Static & Moth Parade")
+    assert ai.hashtags(f)[:2] == ["#velvetstatic", "#mothparade"]
+    second = ai._facts(conn, acts[1], "archive_throwback", acts, date(2026, 1, 1))
+    assert not any("opener" in c["text"] for c in ai.captions(second))
 
 
 def test_throwback_skips_artists_you_posted_lately(conn):

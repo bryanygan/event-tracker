@@ -592,6 +592,8 @@ CREATE TABLE IF NOT EXISTS show_acts (
     tour TEXT,
     songs TEXT,                     -- JSON list of song names in set order (tape intros left out); for song ID later
     starts_local TEXT,              -- your split: clips from this local time on belong to this act (YYYY-MM-DDTHH:MM)
+    role TEXT,                      -- headliner, opener, guest (several headliners = a joint show). NULL: older rows,
+                                    -- read as first = headliner, the rest openers
     PRIMARY KEY (show_id, position)
 );
 
@@ -661,6 +663,7 @@ _ADDED_COLUMNS = {
                           "links": "TEXT",  # JSON [{type: homepage|youtube|blog|instagram, url}] from MusicBrainz (M8)
                           "links_checked_at": "TEXT"},
     "stories": {"origin": "TEXT NOT NULL DEFAULT 'news'"},
+    "show_acts": {"role": "TEXT"},  # archive.py: headliner / opener / guest
     # M8: an artist's own channel (artist_id = whose), and where a source came from (config, or musicbrainz links)
     "news_sources": {"artist_id": "INTEGER", "origin": "TEXT NOT NULL DEFAULT 'config'"},
 }

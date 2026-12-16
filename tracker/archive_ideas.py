@@ -36,12 +36,21 @@ FORMATS = ("archive_anniversary", "archive_returning", "archive_throwback")
 
 def seen_acts(conn) -> list[dict]:
     """Every act at every confirmed show, oldest first, with that show's facts."""
-    rows = conn.execute("""SELECT a.show_id, a.position, a.artist, a.tour, a.setlistfm_url, s.show_date, s.venue,
-                                  s.city, s.state, s.rating, s.notes,
+    rows = conn.execute("""SELECT a.show_id, a.position, a.artist, a.tour, a.setlistfm_url, a.role, s.show_date,
+                                  s.venue, s.city, s.state, s.rating, s.notes,
                                   (SELECT COUNT(*) FROM show_acts x WHERE x.show_id = s.id) AS act_count
                            FROM show_acts a JOIN shows s ON s.id = a.show_id
                            WHERE s.status = 'confirmed' ORDER BY s.show_date, a.position""").fetchall()
-    return [dict(r) for r in rows]
+    acts = [dict(r) for r in rows]
+    for a in acts:  # rows confirmed before roles existed: first headlines, the rest open
+        a["role"] = a["role"] or ("headliner" if a["position"] == 0 else "opener")
+    nights: dict[int, list[str]] = {}
+    for a in acts:
+        if a["role"] == "headliner":
+            nights.setdefault(a["show_id"], []).append(a["artist"])
+    for a in acts:
+        a["headliners"] = nights.get(a["show_id"], [])
+    return acts
 
 
 def clips_for(conn, show_id: int, position: int, act_count: int) -> tuple[list[dict], bool]:
@@ -88,7 +97,9 @@ def _facts(conn, act: dict, fmt: str, acts: list[dict], today: date, **extra) ->
     f = {
         "format": fmt, "artist": act["artist"], "show_id": act["show_id"], "show_date": act["show_date"],
         "date": fmt_date(act["show_date"]), "year": year, "venue": act["venue"], "city": act["city"],
-        "role": "headliner" if act["position"] == 0 else "opener" if act["act_count"] > 1 else None,
+        "role": act["role"] if act["act_count"] > 1 else None,
+        # whose night it was: for an opener or guest the headliner(s); for a joint show the other headliner(s)
+        "headliners": [h for h in act["headliners"] if h != act["artist"]] or None,
         "tour": act["tour"], "setlistfm_url": act["setlistfm_url"],
         "rating": act["rating"], "your_notes": act["notes"],
         "times_seen": len(times), "time_number": 1 + sum(1 for a in times if a["show_date"] < act["show_date"]),
@@ -114,7 +125,7 @@ def captions(f: dict) -> list[dict]:
 
     if f["format"] == "archive_anniversary":
         n = f["years_ago"]
-        add("years_ago", f"{n} year{'s' if n != 1 else ''} ago today i was at {a}", "anniversary")
+        add("years_ago", f"{n} year{'s' if n != 1 else ''} ago today i was at {_billing(f)}", "anniversary")
     if f["format"] == "archive_returning":
         up = f["upcoming"]
         add("debating", f"if you're debating tickets for {a}, this is what it looked like in {y}",
@@ -127,12 +138,15 @@ def captions(f: dict) -> list[dict]:
     if f.get("song") and f.get("song_confidence") == "confirmed":  # phase 2 (song ID)
         add("seen_song", f"can't believe i've seen {a} perform {f['song']}", "your caption")
     # Your rating is for the night, so it speaks for the headliner (or the only act), never an opener
-    if f.get("rating") == 5 and f.get("best_rated_of_times") and f.get("role") != "opener":
+    if f.get("rating") == 5 and f.get("best_rated_of_times") and f.get("role") not in ("opener", "guest"):
         add("best", f"probably {a}'s best performance", "your caption; you rated this show 5/5")
     if f.get("times_seen", 1) > 1:
         add("nth_time", f"{_ordinal(f['time_number'])} time seeing {a} live", f"you've seen them {f['times_seen']} times")
     if f.get("role") == "opener":
         add("opener", f"i saw {a} as an opener in {y}", "they opened that night")
+    if f.get("role") == "guest" and f.get("headliners"):
+        add("guest", f"{a} came out as a special guest at {' & '.join(f['headliners'])}'s show in {y}",
+            "a special guest that night")
     if f.get("artists_seen", 0) >= config.ARCHIVE_ARTISTS_SEEN_HOOK_MIN:
         add("seen_n", f"i've seen {f['artists_seen']} artists live. here's {a} in {y}", "count of your confirmed acts")
     add("forget", "sometimes i forget i actually experienced this", "relatable")
@@ -145,6 +159,13 @@ def captions(f: dict) -> list[dict]:
     return out
 
 
+def _billing(f: dict) -> str:
+    """The act, or both names for a joint show."""
+    if f.get("role") == "headliner" and f.get("headliners"):
+        return " & ".join([f["artist"], *f["headliners"]])
+    return f["artist"]
+
+
 def angles_for(f: dict) -> list[dict]:
     """captions() as dashboard angles: pick one and the draft is written from it instantly."""
     return [{"key": c["key"], "label": c["why"], "hook": c["text"],
@@ -153,8 +174,8 @@ def angles_for(f: dict) -> list[dict]:
 
 
 def hashtags(f: dict) -> list[str]:
-    tag = "#" + re.sub(r"[^0-9a-z]", "", f["artist"].lower())
-    tags = [tag, "#concerts"]
+    names = [f["artist"], *(f.get("headliners") or [])] if f.get("role") == "headliner" else [f["artist"]]
+    tags = ["#" + re.sub(r"[^0-9a-z]", "", n.lower()) for n in names] + ["#concerts"]
     if (f.get("city") or "").lower() == "philadelphia":
         tags.append("#philly")
     if f["format"] in ("archive_anniversary", "archive_throwback"):
@@ -167,7 +188,7 @@ def tiktok_caption(f: dict) -> str:
     if f.get("your_notes"):
         return f["your_notes"]
     where = f" at {f['venue']}" if f.get("venue") else ""
-    return f"{f['artist']}{where}, {datetime.fromisoformat(f['show_date']):%B %Y}".lower()
+    return f"{_billing(f)}{where}, {datetime.fromisoformat(f['show_date']):%B %Y}".lower()
 
 
 # --- ideas -----------------------------------------------------------------------------------------------------
@@ -188,7 +209,8 @@ def _idea(key: str, f: dict, title: str, score: float, expires: date, post_by: d
 
 
 def _with_clips(f: dict) -> bool:
-    return bool(f.get("clips"))
+    """There's footage to pull. A guest's needs to be split out: the whole night's clips are mostly someone else."""
+    return bool(f.get("clips")) and (f.get("role") != "guest" or f.get("clips_split_by_act"))
 
 
 def anniversary_ideas(conn, acts: list[dict], today: date) -> list[dict]:
@@ -207,7 +229,7 @@ def anniversary_ideas(conn, acts: list[dict], today: date) -> list[dict]:
                     continue
                 score = 68 + min(10, 2 * years) + (2 * (act["rating"] or 3) - 6)
                 out.append(_idea(f"anniversary:{act['show_id']}:{day.year}", f,
-                                 f"{years} year{'s' if years != 1 else ''} since {act['artist']} ({_when(act)})",
+                                 f"{years} year{'s' if years != 1 else ''} since {_billing(f)} ({_when(act)})",
                                  score, day + timedelta(days=2), day,
                                  [f"You were there {fmt_date(act['show_date'])}: post on {fmt_date(day.isoformat())}"]))
     return out
@@ -251,7 +273,7 @@ def throwback_idea(conn, acts: list[dict], today: date) -> dict | None:
         favs = conn.execute("SELECT COUNT(*) FROM media WHERE show_id=? AND favorite=1 AND act_position IS ?",
                             (act["show_id"], act["position"])).fetchone()[0]
         salt = int(hashlib.sha1(f"{today}:{act['show_id']}:{act['position']}".encode()).hexdigest()[:6], 16) % 100
-        score = 10 * (act["rating"] or 3) + 3 * favs + (10 if act["position"] == 0 else 0) + salt / 10
+        score = 10 * (act["rating"] or 3) + 3 * favs + (10 if act["role"] == "headliner" else 0) + salt / 10
         if score <= best_score:
             continue
         f = _facts(conn, act, "archive_throwback", acts, today)
