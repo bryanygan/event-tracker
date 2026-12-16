@@ -29,6 +29,7 @@ from .store import now_iso
 log = logging.getLogger(__name__)
 PROVIDER = "shazamio"
 SNIPPET_SECONDS = 12
+MAX_SNIPPETS = 6
 
 
 def norm(s: str | None) -> str:
@@ -37,21 +38,28 @@ def norm(s: str | None) -> str:
     return re.sub(r"[^a-z0-9]", "", s)
 
 
-def _snippet_starts(conn, r, n: int = 3) -> list[float]:
-    """Up to n snippet starts (seconds): the middle of the best analysis's moments first, then points spread over the
-    recording. Analysed moments are often talking or a countdown, so spread points matter (the pilot: one snippet on
-    a moment found 4 songs in 23 videos; three per video found 9 in 20)."""
+def _snippet_starts(conn, r) -> list[float]:
+    """Snippet starts (seconds) covering the recording: about one per 10 s, at most MAX_SNIPPETS, the middle of the
+    best analysis's moments first. Shazam misses talking, countdowns and crowd noise, so coverage matters more than
+    aim (pilot: one snippet per moment found 4 songs in 23 videos; three spread ones 5; the Mac test's 0/20/50/80 %
+    positions found 9 in 20)."""
+    import math
     d = r["duration_ms"] / 1000
+    last = max(0.0, d - SNIPPET_SECONDS)
+    if last == 0:
+        return [0.0]
+    n = min(MAX_SNIPPETS, max(2, math.ceil(d / 10)))
+    gap = min(SNIPPET_SECONDS / 2, last / (n - 1))
     moments = conn.execute("""SELECT start_ms, end_ms, origin FROM moments WHERE rendition_id=? AND fingerprint=?
                               AND origin != 'whole' ORDER BY CASE origin WHEN 'gemini' THEN 0 ELSE 1 END, start_ms""",
                            (r["id"], r["fingerprint"])).fetchall()
     best = moments[0]["origin"] if moments else None
-    mids = [(m["start_ms"] + m["end_ms"]) / 2000 for m in moments if m["origin"] == best]
-    mids += [d * f for f in (0.2, 0.5, 0.8)]
+    wanted = [(m["start_ms"] + m["end_ms"]) / 2000 - SNIPPET_SECONDS / 2 for m in moments if m["origin"] == best]
+    wanted += [last * i / (n - 1) for i in range(n)]  # an even grid from the start to the end
     starts: list[float] = []
-    for m in mids:
-        st = round(max(0.0, min(d - SNIPPET_SECONDS, m - SNIPPET_SECONDS / 2)), 1)
-        if all(abs(st - x) >= SNIPPET_SECONDS / 2 for x in starts) or (d < SNIPPET_SECONDS * 1.5 and st not in starts):
+    for w in wanted:
+        st = round(max(0.0, min(last, w)), 1)
+        if all(abs(st - x) >= gap - 0.05 for x in starts):
             starts.append(st)
         if len(starts) >= n:
             break
