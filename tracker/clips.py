@@ -233,8 +233,10 @@ def import_folder(conn, folder: Path | str) -> dict:
             done.append(add(conn, item["uuid"], path, item.get("version", "original")) | {"uuid": item["uuid"]})
         except (MediaError, LookupError, ValueError) as exc:
             failed.append({"uuid": item.get("uuid"), "file": name, "error": str(exc)})
-    return {"added": [d for d in done if d["changed"]], "unchanged": sum(1 for d in done if not d["changed"]),
-            "failed": failed}
+    added = [d for d in done if d["changed"]]
+    precut = prerender(conn, [d["rendition_id"] for d in added]) if config.ARCHIVE_PRERENDER else 0
+    return {"added": added, "unchanged": sum(1 for d in done if not d["changed"]), "failed": failed,
+            "pre_cut": precut}
 
 
 # --- facts for a clip --------------------------------------------------------------------------------------------
@@ -331,13 +333,14 @@ def _score(r: dict, viewed_recently: int) -> float:
                                                                 "caption_potential")}
     else:
         prior = ai.clip_score({"duration": r["duration_ms"] / 1000, "favorite": r["favorite"],
-                               "trim": bool(r["duplicate_of"]), "edited": r["edited"] or r["version"] == "edited"}) / 100
+                               "trim": bool(r["duplicate_of"]), "edited": r["version"] == "edited"}) / 100
         parts = dict.fromkeys(("moment", "audio", "visual", "opening", "caption_potential"), 0.5)
         parts["moment"] = prior
     fresh = max(0.0, 1 - 0.34 * viewed_recently)
     score = (25 * parts["moment"] + 20 * parts["audio"] + 15 * parts["visual"] + 15 * parts["opening"]
              + 10 * parts["caption_potential"] + 10 * fresh + 5 * bool(r["favorite"]))
-    deliberate = bool(r["duplicate_of"]) or r["version"] == "edited" or bool(r["edited"])
+    # your edit, not the original it was made from (both share the media row's "edited" flag)
+    deliberate = bool(r["duplicate_of"]) or r["version"] == "edited"
     return round(score + (0.5 if deliberate else 0), 2)
 
 
@@ -545,7 +548,7 @@ def undo(conn, action_id: int) -> dict:
 
 # --- export ------------------------------------------------------------------------------------------------------
 
-def export(conn, moment_id: int, start_ms: int | None = None, end_ms: int | None = None) -> dict:
+def export(conn, moment_id: int, start_ms: int | None = None, end_ms: int | None = None, *, record: bool = True) -> dict:
     """The clean clip for this range, cut from the full-quality file. Made once per range, then reused.
     Accurate start (re-encoded, not keyframe-snapped), original sound and size, no metadata, no overlay."""
     r, s, e = _range(conn, moment_id, start_ms, end_ms)
@@ -557,14 +560,23 @@ def export(conn, moment_id: int, start_ms: int | None = None, end_ms: int | None
         if source is None:
             raise MediaError("the full-quality file isn't on this PC: export it from the Mac again")
         rel = f"exports/{rend['fingerprint'][:20]}_{s}_{e}.mp4"
-        video = (["-c:v", "libx265", "-tag:v", "hvc1", "-crf", "20", "-preset", "fast", "-pix_fmt", "yuv420p10le"]
-                 if rend["hdr"] else
-                 ["-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p", "-profile:v", "high"])
         audio = ["-c:a", "aac", "-b:a", "192k"] if rend["has_audio"] else ["-an"]
-        _atomic(root() / rel, lambda tmp: _run([
-            config.FFMPEG, "-nostdin", "-y", "-ss", f"{s / 1000:.3f}", "-i", str(source), "-t", f"{(e - s) / 1000:.3f}",
-            "-map", "0:v:0", *(["-map", "0:a:0"] if rend["has_audio"] else []), *video, *audio,
-            "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", str(tmp)]))
+
+        def cut(video):
+            _atomic(root() / rel, lambda tmp: _run([
+                config.FFMPEG, "-nostdin", "-y", "-ss", f"{s / 1000:.3f}", "-i", str(source), "-t", f"{(e - s) / 1000:.3f}",
+                "-map", "0:v:0", *(["-map", "0:a:0"] if rend["has_audio"] else []), *video, *audio,
+                "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", str(tmp)]))
+
+        hardware, software = _encoders(bool(rend["hdr"]))
+        if hardware and config.ARCHIVE_ENCODER != "software":
+            try:
+                cut(hardware)
+            except MediaError:
+                log.warning("hardware encoder failed; cutting in software")
+                cut(software)
+        else:
+            cut(software)
         size = (root() / rel).stat().st_size
         conn.execute("""INSERT INTO clip_exports (rendition_id, start_ms, end_ms, path, bytes, created_at)
                         VALUES (?,?,?,?,?,?) ON CONFLICT (rendition_id, start_ms, end_ms)
@@ -572,11 +584,44 @@ def export(conn, moment_id: int, start_ms: int | None = None, end_ms: int | None
                      (rend["id"], s, e, rel, size, now_iso()))
         done = conn.execute("SELECT * FROM clip_exports WHERE rendition_id=? AND start_ms=? AND end_ms=?",
                             (rend["id"], s, e)).fetchone()
-    conn.execute("INSERT INTO clip_actions (moment_id, action, start_ms, end_ms, created_at) VALUES (?,?,?,?,?)",
-                 (moment_id, "exported", s, e, now_iso()))
+    if record:
+        conn.execute("INSERT INTO clip_actions (moment_id, action, start_ms, end_ms, created_at) VALUES (?,?,?,?,?)",
+                     (moment_id, "exported", s, e, now_iso()))
     conn.commit()
     return {"export_id": done["id"], "url": f"/api/archive/exports/{done['id']}", "bytes": done["bytes"],
             "seconds": round((e - s) / 1000, 1)}
+
+
+def _encoders(hdr: bool) -> tuple[list[str] | None, list[str]]:
+    """(Intel Quick Sync, software) encoder arguments. HDR stays HDR: HEVC 10-bit with the HLG tags (H.264 can't
+    carry it); everything else is H.264. Quick Sync is ~8x faster on the mini PC's N95 (8 s vs 70 s for 7.5 s of
+    1080p HDR); where there isn't any (the Mac), the try fails at once and software takes over."""
+    if hdr:
+        return (["-c:v", "hevc_qsv", "-tag:v", "hvc1", "-global_quality", "22", "-preset", "medium", "-pix_fmt",
+                 "p010le", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc"],
+                ["-c:v", "libx265", "-tag:v", "hvc1", "-crf", "20", "-preset", "veryfast", "-pix_fmt", "yuv420p10le"])
+    return (["-c:v", "h264_qsv", "-global_quality", "20", "-preset", "medium", "-pix_fmt", "nv12", "-profile:v", "high"],
+            ["-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p", "-profile:v", "high"])
+
+
+def prerender(conn, rendition_ids: list[int] | None = None) -> int:
+    """Cut each video's suggested range now, so "Save video" on an unchanged pick is instant. Not recorded as an
+    export (nobody downloaded anything)."""
+    sql = """SELECT mo.id, mo.rendition_id, mo.start_ms, mo.end_ms FROM moments mo
+             JOIN renditions r ON r.id = mo.rendition_id AND r.fingerprint = mo.fingerprint
+             WHERE NOT EXISTS (SELECT 1 FROM clip_exports x WHERE x.rendition_id = mo.rendition_id
+                               AND x.start_ms = mo.start_ms AND x.end_ms = mo.end_ms)"""
+    rows = conn.execute(sql).fetchall()
+    made = 0
+    for m in rows:
+        if rendition_ids is not None and m["rendition_id"] not in rendition_ids:
+            continue
+        try:
+            export(conn, m["id"], record=False)
+            made += 1
+        except (MediaError, ValueError) as exc:
+            log.warning("pre-cut of moment %s skipped: %s", m["id"], exc)
+    return made
 
 
 def export_file(conn, export_id: int) -> tuple[Path, str] | None:

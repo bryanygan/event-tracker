@@ -222,3 +222,18 @@ def test_no_archive_data_in_any_public_snapshot_file(conn, videos, tmp_path, mon
     for f in files:
         text = f.read_text(encoding="utf-8", errors="replace").lower()
         assert "zqx" not in text and "img_orig" not in text and "sentinel" not in text, f.name
+
+
+def test_your_photos_edit_is_the_card_and_a_pre_cut_is_not_a_download(conn, videos):
+    archive.ingest(conn, [{**item("vid", "2024-05-01T21:30:00-04:00", 9), "edited": True}])
+    sid = conn.execute("SELECT id FROM shows").fetchone()["id"]
+    archive.confirm(conn, sid, artists=["Velvet Static"], venue="Union Transfer")
+    clips.add(conn, "vid", videos["other"])                    # Photos' original
+    clips.add(conn, "vid", videos["edit"], version="edited")   # your edit of it, its own file and timeline
+    [card] = clips.picks(conn, DAY)["cards"]
+    assert card["version"] == "edited" and [a["version"] for a in card["alternatives"]] == ["original"]
+    assert clips.prerender(conn) == 2
+    assert conn.execute("SELECT COUNT(*) FROM clip_exports").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM clip_actions WHERE action='exported'").fetchone()[0] == 0
+    out = clips.export(conn, card["moment_id"])  # the suggested range: already cut
+    assert conn.execute("SELECT COUNT(*) FROM clip_exports").fetchone()[0] == 2 and out["seconds"] == 6.0

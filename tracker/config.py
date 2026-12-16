@@ -556,3 +556,5 @@ ARCHIVE_SKIP_DAYS = 7                  # a skipped moment stays out of picks thi
 ARCHIVE_WHOLE_CLIP_MAX_SECONDS = 60    # an unanalyzed video this short is suggested whole...
 ARCHIVE_UNANALYZED_RANGE_SECONDS = 20  # ...a longer one starts with this much, labelled unanalyzed
 ARCHIVE_EXPORT_MAX_SECONDS = 180       # the longest clip an export will cut
+ARCHIVE_ENCODER = os.getenv("ARCHIVE_ENCODER", "auto")  # auto: Intel Quick Sync if it works, else software; software
+ARCHIVE_PRERENDER = True               # import also cuts each suggested range, so an unchanged "Save video" is instant
