@@ -99,6 +99,18 @@ function ShowRow({ show: s, onOpen }: { show: ArchiveShow; onOpen: () => void })
           {s.setlistfm_top && <div className="muted">setlist.fm: {s.setlistfm_top.venue} · {s.setlistfm_top.acts.join(', ')}</div>}
         </div>
       )}
+      {s.items && s.items.length > 0 && (
+        <div className="show-items">
+          {s.items.map((m, i) => m.thumb ? (
+            <a key={i} href={m.thumb} target="_blank" rel="noreferrer" className="show-item" title={`${m.kind} at ${m.time}`}>
+              <img src={m.thumb} alt={`${m.kind} at ${m.time}`} loading="lazy" />
+              <span>{m.kind === 'video' ? '▶ ' : ''}{m.time}</span>
+            </a>
+          ) : (
+            <span key={i} className="show-item missing">{m.kind} at {m.time}<br />no preview yet</span>
+          ))}
+        </div>
+      )}
       {s.notes && <p className="small note">“{s.notes}”</p>}
     </div>
   )

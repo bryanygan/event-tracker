@@ -95,3 +95,32 @@ def test_skip_and_bring_back(client):
     client.post(f"/api/archive/shows/{tiny}/unskip")
     assert tiny in [s["id"] for s in client.get("/api/archive/shows").json()]
     assert client.get("/api/archive/shows?which=nope").status_code == 400
+
+
+def test_probably_not_shows_list_their_items_with_previews(client, tmp_path, monkeypatch):
+    """A "night" of one or two items shows them, so you can tell what it is. Previews come from the Mac
+    (scripts/mac/export_thumbs.py), are looked up by Photos uuid only, and never by a path from the request."""
+    from tracker import clips
+    monkeypatch.setattr(config, "ARCHIVE_MEDIA_DIR", tmp_path / "media")
+    uuid = "6DF3C778-0000-4000-8000-000000000001"
+    c = db.connect(tmp_path / "api.db")
+    c.execute("UPDATE media SET uuid=? WHERE uuid='tiny'", (uuid,))
+    c.commit()
+    batch = tmp_path / "thumbs"
+    batch.mkdir()
+    (batch / f"{uuid}.jpg").write_bytes(b"\xff\xd8fake-jpeg")
+    (batch / "manifest.json").write_text(json.dumps({"thumbs": [{"uuid": uuid, "file": f"{uuid}.jpg"},
+                                                                {"uuid": "../../x", "file": "x.jpg"}]}))
+    assert clips.import_thumbs(c, batch) == {"added": 1, "skipped": ["../../x"]}
+    c.close()
+    shows = client.get("/api/archive/shows?which=all").json()
+    [tiny] = [s for s in shows if s["tiny"]]
+    assert tiny["items"] == [{"kind": "photo", "time": "13:00", "thumb": f"/api/archive/thumbs/{uuid}"}]
+    assert all("items" not in s for s in shows if not s["tiny"])
+    img = client.get(tiny["items"][0]["thumb"])
+    assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg"
+    for bad in ("not-a-uuid", "6DF3C778-0000-4000-8000-000000000002"):
+        assert client.get(f"/api/archive/thumbs/{bad}").status_code == 404
+    # an encoded path never reaches a file: at most the dashboard's own page answers
+    r = client.get("/api/archive/thumbs/..%2F..%2Fapi.db")
+    assert r.headers["content-type"] != "image/jpeg" and b"SQLite format" not in r.content

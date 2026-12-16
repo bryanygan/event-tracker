@@ -449,6 +449,7 @@ export type ArchiveShow = {
   notes: string | null; list_guess: ListBlock[]; list_exact: boolean
   setlistfm_top: { venue: string; acts: string[] } | null
   acts: { artist: string; role: ActRole | null }[] // confirmed bill, billing order
+  items?: { kind: 'photo' | 'video'; time: string; thumb: string | null }[] // "probably not a show" rows only
 }
 export type BillAct = { artist: string; role: ActRole; starts: string } // starts "HH:MM" or ""
 export type ShowDetail = ArchiveShow & {

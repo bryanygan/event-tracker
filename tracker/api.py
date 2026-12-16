@@ -718,6 +718,15 @@ def archive_media(rendition_id: int, kind: str, c=Depends(get_db)):
                         headers={"Cache-Control": "private, max-age=3600"})
 
 
+@app.get("/api/archive/thumbs/{uuid}")
+def archive_thumb(uuid: str):
+    """A small preview image of one Photos item (location stripped on the Mac), for My shows."""
+    path = clips.thumb_path(uuid)
+    if path is None:
+        raise HTTPException(404, "no preview for this item")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
 @app.post("/api/archive/moments/{moment_id}/export")
 def archive_export(moment_id: int, body: ClipRange, c=Depends(get_db)):
     """Cut the clean clip (a few seconds; the same range again is instant). Downloading never marks it posted."""

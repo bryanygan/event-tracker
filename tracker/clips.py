@@ -716,6 +716,32 @@ def export_file(conn, export_id: int) -> tuple[Path, str] | None:
     return path, f"{label} {row['start_ms'] // 1000}-{row['end_ms'] // 1000}s.mp4"
 
 
+_UUID = re.compile(r"^[0-9A-Fa-f-]{36}$")
+
+
+def thumb_path(uuid: str) -> Path | None:
+    """The small preview image of any Photos item (photo or video), if the Mac sent one."""
+    if not _UUID.match(uuid or ""):
+        return None
+    return resolve(f"thumbs/{uuid.upper()}.jpg")
+
+
+def import_thumbs(conn, folder: Path | str) -> dict:
+    """A folder from scripts/mac/export_thumbs.py: {uuid}.jpg files for items already in the archive."""
+    folder = Path(folder)
+    body = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    added, skipped = 0, []
+    for t in body.get("thumbs", []):
+        uuid, name = t.get("uuid") or "", Path(t.get("file") or "").name
+        src = folder / name
+        if not _UUID.match(uuid) or not src.is_file() or not conn.execute("SELECT 1 FROM media WHERE uuid=?", (uuid,)).fetchone():
+            skipped.append(uuid)
+            continue
+        _atomic(root() / f"thumbs/{uuid.upper()}.jpg", lambda tmp: shutil.copyfile(src, tmp))
+        added += 1
+    return {"added": added, "skipped": skipped}
+
+
 def media_file(conn, rendition_id: int, kind: str) -> Path | None:
     col = {"preview": "preview_path", "poster": "poster_path"}[kind]
     row = conn.execute(f"SELECT {col} AS p FROM renditions WHERE id=?", (rendition_id,)).fetchone()
@@ -733,6 +759,8 @@ def main(argv=None) -> None:
     p.add_argument("--version", default="original", choices=VERSIONS)
     p = sub.add_parser("import", help="register a folder exported by scripts/mac/export_clips.py")
     p.add_argument("folder")
+    p = sub.add_parser("thumbs", help="add preview images exported by scripts/mac/export_thumbs.py")
+    p.add_argument("folder")
     sub.add_parser("status", help="what's ready")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING)
@@ -742,6 +770,8 @@ def main(argv=None) -> None:
                 print(json.dumps(add(conn, args.uuid, args.file, args.version), indent=1))
             elif args.cmd == "import":
                 print(json.dumps(import_folder(conn, args.folder), indent=1))
+            elif args.cmd == "thumbs":
+                print(json.dumps(import_thumbs(conn, args.folder)))
             else:
                 n = conn.execute("SELECT COUNT(*) n, COALESCE(SUM(duration_ms), 0) ms FROM renditions").fetchone()
                 m = conn.execute("SELECT COUNT(*) FROM moments").fetchone()[0]

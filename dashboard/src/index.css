@@ -317,3 +317,9 @@ table.bill button.copy { margin-right: 3px; }
 .chip { background: transparent; color: var(--accent); border: 1px solid var(--accent); border-radius: 99px; padding: 6px 12px; min-height: 36px; font-size: 0.9rem; }
 .chip.on { background: var(--accent); color: var(--accent-text); }
 .chips.moments { margin: 6px 0; }
+
+/* My shows: what a "probably not a show" actually is */
+.show-items { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.show-item { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 0.75rem; color: var(--muted); text-decoration: none; }
+.show-item img { width: 120px; height: 120px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); background: var(--line); }
+.show-item.missing { width: 120px; height: 120px; display: flex; align-items: center; justify-content: center; text-align: center; border: 1px dashed var(--line); border-radius: 6px; }

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 
-from . import archive, archive_list, listening
+from . import archive, archive_list, clips, listening
 from .store import now_iso
 
 FILTERS = {"waiting": archive.WAITING, "confirmed": ("confirmed",), "skipped": ("not_a_show",),
@@ -52,6 +52,11 @@ def overview(conn, which: str = "waiting") -> list[dict]:
         acts.setdefault(a["show_id"], []).append({"artist": a["artist"], "role": role})
     for s in out:
         s["acts"] = acts.get(s["id"], [])
+        if s["tiny"]:  # a couple of items: show them, so you can tell what the "night" is
+            s["items"] = [{"kind": m["kind"], "time": m["taken_local"][11:16],
+                           "thumb": f"/api/archive/thumbs/{m['uuid']}" if clips.thumb_path(m["uuid"]) else None}
+                          for m in conn.execute("SELECT uuid, kind, taken_local FROM media WHERE show_id=? AND removed=0 "
+                                                "ORDER BY taken_at", (s["id"],))]
     return sorted(out, key=lambda s: s["tiny"])  # stable: probably-not-shows last
 
 
