@@ -37,18 +37,25 @@ def norm(s: str | None) -> str:
     return re.sub(r"[^a-z0-9]", "", s)
 
 
-def _snippet_starts(conn, r) -> list[float]:
-    """Seconds to start each snippet: the middle of the best analysis's moments, else 20/50/80 % through."""
+def _snippet_starts(conn, r, n: int = 3) -> list[float]:
+    """Up to n snippet starts (seconds): the middle of the best analysis's moments first, then points spread over the
+    recording. Analysed moments are often talking or a countdown, so spread points matter (the pilot: one snippet on
+    a moment found 4 songs in 23 videos; three per video found 9 in 20)."""
     d = r["duration_ms"] / 1000
     moments = conn.execute("""SELECT start_ms, end_ms, origin FROM moments WHERE rendition_id=? AND fingerprint=?
                               AND origin != 'whole' ORDER BY CASE origin WHEN 'gemini' THEN 0 ELSE 1 END, start_ms""",
                            (r["id"], r["fingerprint"])).fetchall()
-    if moments:
-        best = moments[0]["origin"]
-        mids = [(m["start_ms"] + m["end_ms"]) / 2000 for m in moments if m["origin"] == best][:3]
-    else:
-        mids = [d * f for f in (0.2, 0.5, 0.8)] if d > 2 * SNIPPET_SECONDS else [d / 2]
-    return sorted({round(max(0.0, min(d - SNIPPET_SECONDS, m - SNIPPET_SECONDS / 2)), 1) for m in mids})
+    best = moments[0]["origin"] if moments else None
+    mids = [(m["start_ms"] + m["end_ms"]) / 2000 for m in moments if m["origin"] == best]
+    mids += [d * f for f in (0.2, 0.5, 0.8)]
+    starts: list[float] = []
+    for m in mids:
+        st = round(max(0.0, min(d - SNIPPET_SECONDS, m - SNIPPET_SECONDS / 2)), 1)
+        if all(abs(st - x) >= SNIPPET_SECONDS / 2 for x in starts) or (d < SNIPPET_SECONDS * 1.5 and st not in starts):
+            starts.append(st)
+        if len(starts) >= n:
+            break
+    return sorted(starts)
 
 
 def _bill(conn, uuid: str) -> list[dict]:
@@ -163,6 +170,8 @@ def main(argv=None) -> None:
     p.add_argument("--force", action="store_true", help="ask again (your confirmed/rejected answers stay)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING)
+    for noisy in ("asyncio", "aiohttp_retry"):  # ShazamIO leaves its HTTP sessions for the loop to close
+        logging.getLogger(noisy).setLevel(logging.CRITICAL)
     with closing(db.connect()) as conn:
         ids = [args.rendition] if args.rendition else [r["id"] for r in conn.execute("SELECT id FROM renditions ORDER BY id")]
         tally = Counter()
