@@ -328,8 +328,16 @@ def _candidates(conn, today: date) -> list[dict]:
            FROM moments mo JOIN renditions r ON r.id = mo.rendition_id AND r.fingerprint = mo.fingerprint
            JOIN media me ON me.uuid = r.uuid
            WHERE me.removed = 0 AND me.kind = 'video'""")]
-    analyzed = {r["rendition_id"] for r in rows if r["origin"] != "whole"}
-    rows = [r for r in rows if r["origin"] != "whole" or r["rendition_id"] not in analyzed]
+    # per video, only the best analysis's moments: a video model over audio-only over the unanalysed "whole" one.
+    # A video the best analysis rejected ("nothing worth posting") sits out of picks.
+    rank = {"gemini": 0, "local-audio": 1, "fixture": 2, "whole": 9}
+    best: dict[int, int] = {}
+    for r in rows:
+        best[r["rendition_id"]] = min(best.get(r["rendition_id"], 9), rank.get(r["origin"], 5))
+    rejected = {a["rendition_id"] for a in conn.execute(
+        """SELECT a.rendition_id FROM analyses a JOIN renditions r ON r.id = a.rendition_id AND r.fingerprint = a.fingerprint
+           WHERE a.provider='gemini' AND a.status='ready' AND a.rejection_reason IS NOT NULL""")}
+    rows = [r for r in rows if rank.get(r["origin"], 5) == best[r["rendition_id"]] and r["rendition_id"] not in rejected]
     durations = {r["uuid"]: r["duration"] for r in conn.execute("SELECT uuid, duration FROM media")}
     for r in rows:
         parent = r["duplicate_of"]
@@ -448,8 +456,8 @@ def _card(conn, moment_id: int) -> dict | None:
     copy = _copy(conn, f, seed=r["id"], duration_ms=r["duration_ms"])
     # the recording's other analysed moments: one tap sets the range (a long song often has two or three)
     others = [dict(x) for x in conn.execute(
-        """SELECT id, start_ms, end_ms, reason FROM moments WHERE rendition_id=? AND fingerprint=? AND origin != 'whole'
-           AND id != ? ORDER BY start_ms""", (r["rendition_id"], r["rfp"], r["id"]))]
+        """SELECT id, start_ms, end_ms, reason FROM moments WHERE rendition_id=? AND fingerprint=? AND origin = ?
+           AND id != ? ORDER BY start_ms""", (r["rendition_id"], r["rfp"], r["origin"], r["id"]))]
     return {
         "moment_id": r["id"], "rendition_id": r["rendition_id"], "version": r["version"],
         "preview_url": f"/api/archive/media/{r['rendition_id']}/preview",

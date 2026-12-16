@@ -559,3 +559,4 @@ ARCHIVE_EXPORT_MAX_SECONDS = 180       # the longest clip an export will cut
 ARCHIVE_ENCODER = os.getenv("ARCHIVE_ENCODER", "auto")  # auto: Intel Quick Sync if it works, else software; software
 ARCHIVE_PRERENDER = True               # import also cuts each suggested range, so an unchanged "Save video" is instant
 ARCHIVE_LONG_RECORDING_BONUS = 8       # a recording over a minute ranks up: you keep filming the songs you love
+ARCHIVE_ANALYSIS_BUDGET_USD = float(os.getenv("ARCHIVE_ANALYSIS_BUDGET_USD", "2"))  # paid video analysis stops here (all-time)

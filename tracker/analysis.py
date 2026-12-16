@@ -21,10 +21,11 @@ import json
 import logging
 import re
 import statistics
+import time
 from contextlib import closing
 from pathlib import Path
 
-from . import clips, config, db
+from . import clips, config, db, gemini
 from .store import now_iso
 
 log = logging.getLogger(__name__)
@@ -37,6 +38,19 @@ LOCAL_VERSION = 2
 
 class AnalysisError(Exception):
     """A response that breaks the contract: a failed job, not a rejection."""
+
+
+class BudgetExceeded(Exception):
+    """The next paid call could take spending past ARCHIVE_ANALYSIS_BUDGET_USD: nothing was sent."""
+
+
+GEMINI = "gemini"
+# best first: a video model's moments replace the audio-only ones, which replace the unanalysed "whole" suggestion
+PREFERENCE = (GEMINI, LOCAL, "fixture")
+
+
+def spent(conn, provider: str = GEMINI) -> float:
+    return conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM analyses WHERE provider=?", (provider,)).fetchone()[0]
 
 
 # --- the contract -----------------------------------------------------------------------------------------------
@@ -189,11 +203,15 @@ def run(conn, rendition_id: int, provider: str = LOCAL, fixture_dir: Path | None
     r = conn.execute("SELECT * FROM renditions WHERE id=?", (rendition_id,)).fetchone()
     if r is None:
         raise LookupError("no such rendition")
-    version = LOCAL_VERSION if provider == LOCAL else 1
+    version = LOCAL_VERSION if provider == LOCAL else gemini.PROMPT_VERSION if provider == GEMINI else 1
     done = conn.execute("SELECT * FROM analyses WHERE rendition_id=? AND fingerprint=? AND provider=? AND version=?",
                         (rendition_id, r["fingerprint"], provider, version)).fetchone()
     if done and done["status"] == "ready":
         return {"cached": True, "analysis_id": done["id"]}
+    cost = 0.0
+    if provider == GEMINI:
+        if spent(conn) + gemini.estimate(r["duration_ms"]) > config.ARCHIVE_ANALYSIS_BUDGET_USD:
+            raise BudgetExceeded(f"${spent(conn):.2f} of ${config.ARCHIVE_ANALYSIS_BUDGET_USD:.2f} spent")
     try:
         if provider == LOCAL:
             src = clips.resolve(r["source_path"])
@@ -201,22 +219,37 @@ def run(conn, rendition_id: int, provider: str = LOCAL, fixture_dir: Path | None
                 raise clips.MediaError("source file missing")
             body = local_moments(features(src, timeout=max(config.ARCHIVE_FFMPEG_TIMEOUT, r["duration_ms"] / 1000)),
                                  r["duration_ms"])
+        elif provider == GEMINI:
+            preview = clips.resolve(r["preview_path"])  # the stripped phone copy, never the original
+            if preview is None:
+                raise clips.MediaError("preview file missing")
+            for attempt in range(3):
+                try:
+                    body, c, _ = gemini.analyse(preview)
+                    cost += c
+                    break
+                except gemini.GeminiError as exc:
+                    cost += exc.cost
+                    if not exc.transient or attempt == 2:
+                        raise
+                    time.sleep(10 * (attempt + 1))
         elif provider == "fixture":
             body = json.loads((Path(fixture_dir) / f"{r['fingerprint']}.json").read_text(encoding="utf-8"))
         else:
             raise ValueError(f"unknown provider {provider}")
         result = validate(body, r["duration_ms"])
         status, error = "ready", None
-    except (AnalysisError, clips.MediaError, OSError, json.JSONDecodeError) as exc:
+    except (AnalysisError, clips.MediaError, gemini.GeminiError, OSError, json.JSONDecodeError) as exc:
         result, status, error = None, "failed", str(exc)[:300]
     conn.execute("""INSERT INTO analyses (rendition_id, fingerprint, provider, version, status, error, summary,
-                                          rejection_reason, created_at)
-                    VALUES (?,?,?,?,?,?,?,?,?)
+                                          rejection_reason, cost_usd, created_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT (rendition_id, fingerprint, provider, version) DO UPDATE SET
                       status=excluded.status, error=excluded.error, summary=excluded.summary,
-                      rejection_reason=excluded.rejection_reason, created_at=excluded.created_at""",
+                      rejection_reason=excluded.rejection_reason,
+                      cost_usd=COALESCE(analyses.cost_usd, 0) + excluded.cost_usd, created_at=excluded.created_at""",
                  (rendition_id, r["fingerprint"], provider, version, status, error,
-                  result and result["summary"], result and result["rejection_reason"], now_iso()))
+                  result and result["summary"], result and result["rejection_reason"], cost, now_iso()))
     aid = conn.execute("SELECT id FROM analyses WHERE rendition_id=? AND fingerprint=? AND provider=? AND version=?",
                        (rendition_id, r["fingerprint"], provider, version)).fetchone()["id"]
     for m in (result or {}).get("moments", []):
@@ -226,8 +259,29 @@ def run(conn, rendition_id: int, provider: str = LOCAL, fixture_dir: Path | None
                       json.dumps(m["tags"]), json.dumps(m["uses"]), json.dumps(m["quality"]), json.dumps(m["issues"]),
                       now_iso()))
     conn.commit()
-    return {"cached": False, "analysis_id": aid, "status": status, "error": error,
+    return {"cached": False, "analysis_id": aid, "status": status, "error": error, "cost_usd": round(cost, 4),
             "moments": len((result or {}).get("moments", []))}
+
+
+def run_many(conn, rendition_ids: list[int], provider: str) -> dict:
+    """Several renditions, stopping cleanly at the budget."""
+    out = {"analysed": 0, "cached": 0, "failed": [], "stopped": None, "cost_usd": 0.0}
+    for rid in rendition_ids:
+        try:
+            res = run(conn, rid, provider)
+        except BudgetExceeded as exc:
+            out["stopped"] = f"budget: {exc}"
+            break
+        out["cost_usd"] += res.get("cost_usd", 0)
+        if res.get("cached"):
+            out["cached"] += 1
+        elif res["status"] == "ready":
+            out["analysed"] += 1
+        else:
+            out["failed"].append({"rendition_id": rid, "error": res["error"]})
+    out["cost_usd"] = round(out["cost_usd"], 4)
+    out["spent_total"] = round(spent(conn, provider), 4)
+    return out
 
 
 def run_long(conn, provider: str = LOCAL, rendition_ids: list[int] | None = None) -> dict:
@@ -254,12 +308,16 @@ def main(argv=None) -> None:
     p = sub.add_parser("run")
     p.add_argument("--rendition", type=int)
     p.add_argument("--long", action="store_true", help="every ready video over a minute")
+    p.add_argument("--all", action="store_true", help="every ready video")
     p.add_argument("--provider", default=LOCAL)
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING)
     with closing(db.connect()) as conn:
         if args.rendition:
             print(json.dumps(run(conn, args.rendition, args.provider)))
+        elif args.all:
+            ids = [r["id"] for r in conn.execute("SELECT id FROM renditions ORDER BY id")]
+            print(json.dumps(run_many(conn, ids, args.provider)))
         else:
             print(json.dumps(run_long(conn, args.provider)))
         print("pre-cut", clips.prerender(conn), "new ranges")

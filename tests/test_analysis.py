@@ -111,3 +111,43 @@ def test_the_caption_bank_is_varied_and_only_uses_facts_it_has():
     # a line you posted lately sinks to the bottom
     recent = {clip_copy._norm(lines[0]["text"])}
     assert clip_copy.arrange(lines, 1, recent)[-1]["text"] == lines[0]["text"]
+
+
+@needs_ffmpeg
+def test_gemini_is_budgeted_cached_preferred_and_never_sees_the_original(conn, tmp_path, monkeypatch):
+    from tracker import config, gemini
+    monkeypatch.setattr(config, "ARCHIVE_ANALYSIS_BUDGET_USD", 0.055)  # each call reserves ~$0.04: room for two
+    sent, calls = [], {"n": 0}
+
+    def fake(preview):
+        calls["n"] += 1
+        sent.append(preview)
+        if calls["n"] == 1:
+            raise gemini.GeminiError("HTTP 503", transient=True, cost=0.001)
+        if calls["n"] == 3:  # the second video
+            return {"schema_version": 1, "summary": "obstructed", "moments": [],
+                    "rejection_reason": "a head blocks the stage"}, 0.01, {}
+        return {"schema_version": 1, "summary": "chorus", "rejection_reason": None, "moments": [
+            {"start_ms": 20000, "end_ms": 34000, "evidence": "crowd sings the hook", "reason": "singalong",
+             "uses": ["standalone"], "tags": ["crowd_singalong"],
+             "quality": {"moment": 9, "audio": 8, "visual": 7, "opening": 8, "caption_potential": 8}}]}, 0.01, {}
+    monkeypatch.setattr(gemini, "analyse", fake)
+    monkeypatch.setattr(analysis.time, "sleep", lambda s: None)
+    archive.ingest(conn, [item("one", "2024-05-01T21:30:00-04:00", 70), item("two", "2024-05-01T22:30:00-04:00", 70),
+                          item("three", "2024-05-01T23:00:00-04:00", 70)])
+    ids = [clips.add(conn, u, make_video(tmp_path / f"{u}.mov", 70, 300 + i * 50))["rendition_id"]
+           for i, u in enumerate(("one", "two", "three"))]
+    for rid in ids:
+        analysis.run(conn, rid)  # local audio first, like an import
+    out = analysis.run_many(conn, ids, "gemini")
+    assert out["analysed"] == 2 and calls["n"] == 3  # one retry after the 503
+    assert out["spent_total"] == pytest.approx(0.021)  # the failed try counts too
+    assert all("previews" in str(p) for p in sent)     # only the stripped phone copies go out
+    assert analysis.run_many(conn, ids[:2], "gemini")["cached"] == 2 and calls["n"] == 3  # no second charge
+    assert analysis.run_many(conn, ids[2:], "gemini")["stopped"].startswith("budget")    # cap reached: not sent
+    assert calls["n"] == 3
+    cards = clips.picks(conn, DAY)["cards"]
+    by_rend = {c["rendition_id"]: c for c in cards}
+    assert ids[1] not in by_rend                                  # rejected by the video model: sits out
+    assert by_rend[ids[0]]["reason"] == "singalong" and by_rend[ids[0]]["other_moments"] == []  # replaces audio-only
+    assert ids[2] in by_rend and by_rend[ids[2]]["analyzed"]      # not reached: keeps its audio moments
