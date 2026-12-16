@@ -360,3 +360,10 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 - Caption-on-clip (P1.5): `tracker/archive_ideas.py` (anniversary / returning artist / daily throwback, captions as
   angles, templated drafts), `tracker/tiktok_import.py`, archive pillar in the queue and dashboard ("My footage"),
   archive kept out of the showcase. Checked on real data in a scratch DB and in the dashboard; 9 new tests.
+- Matching on the real footage: 60 shows, 92 setlist.fm calls. New in `archive_list.py`: a night whose setlist.fm
+  candidates name an act from one list block is pinned to it (longest in-order chain), which leaves every listed
+  night with exactly one block. Recaps (`feature/recaps`, which the PC was running) merged to `main` by
+  fast-forward with the user's OK; `main` merged into the archive branch (9 conflicts, both kinds kept). The PC's
+  live checkout switched to `feature/concert-archive` (DB backed up to `data/tracker.pre-archive.db`, dashboard
+  rebuilt, API task restarted), the archive ingested and matched there, TikTok export imported (161 posts).
+  Mac → PC over Tailscale + Windows OpenSSH (key auth, firewall limited to the tailnet). Nothing confirmed yet.
