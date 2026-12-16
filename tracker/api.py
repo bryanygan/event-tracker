@@ -750,13 +750,19 @@ def archive_feedback(moment_id: int, body: ClipAction, c=Depends(get_db)):
 
 
 class ClipSong(BaseModel):
-    confirm: bool                # yes: the card's suggested song is right (captions may name it); no: it isn't
+    confirm: bool | None = None  # yes: the card's suggested song is right (captions may name it); no: it isn't
+    title: str | None = None     # or: you type the song yourself
 
 
 @app.post("/api/archive/moments/{moment_id}/song")
 def archive_clip_song(moment_id: int, body: ClipSong, background: BackgroundTasks, c=Depends(get_db)):
     """Saved at once; this clip's written captions are redone after the response (they need a model call)."""
-    card = _clip_call(clips.decide_song, c, moment_id, body.confirm, rewrite=False)
+    if body.title is not None:
+        card = _clip_call(clips.name_song, c, moment_id, body.title, rewrite=False)
+    elif body.confirm is not None:
+        card = _clip_call(clips.decide_song, c, moment_id, body.confirm, rewrite=False)
+    else:
+        raise HTTPException(400, "send confirm or title")
     background.add_task(clips.rewrite_later, moment_id)
     return card
 

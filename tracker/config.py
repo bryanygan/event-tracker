@@ -560,3 +560,4 @@ ARCHIVE_ENCODER = os.getenv("ARCHIVE_ENCODER", "auto")  # auto: Intel Quick Sync
 ARCHIVE_PRERENDER = True               # import also cuts each suggested range, so an unchanged "Save video" is instant
 ARCHIVE_LONG_RECORDING_BONUS = 8       # a recording over a minute ranks up: you keep filming the songs you love
 ARCHIVE_ANALYSIS_BUDGET_USD = float(os.getenv("ARCHIVE_ANALYSIS_BUDGET_USD", "2"))  # paid video analysis stops here (all-time)
+ARCHIVE_SONGID_ON_IMPORT = True        # import runs Shazam, then ACRCloud (if its keys are set) on what Shazam missed

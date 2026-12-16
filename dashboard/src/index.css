@@ -326,3 +326,5 @@ table.bill button.copy { margin-right: 3px; }
 .chip:active { transform: scale(0.96); }
 .chip.pending { background: var(--accent); color: var(--accent-text); opacity: 0.75; }
 .chip:disabled:not(.pending) { opacity: 0.5; }
+.add-song { display: flex; gap: 6px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
+.add-song input { flex: 1; min-width: 160px; min-height: 36px; font-size: 1rem; }

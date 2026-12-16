@@ -474,7 +474,8 @@ export type ClipCard = {
   hdr: boolean; has_audio: boolean
   alternatives: { id: number; uuid: string; version: string; duration_ms: number }[]
   other_moments: { id: number; start_ms: number; end_ms: number; reason: string | null }[]
-  song: { title: string; act: string | null; on_setlist: number; status: 'suggested' | 'confirmed' | 'rejected' } | null
+  song: { title: string; act: string | null; on_setlist: number; status: 'suggested' | 'confirmed' | 'rejected'; provider: string } | null
+  setlist: string[]
   state: 'saved' | 'skipped' | 'posted' | null
   saved: { start_ms: number; end_ms: number; overlay: string | null; description: string | null } | null
   overlays: ClipLine[]; descriptions: string[]; hashtags: string[]
@@ -589,6 +590,7 @@ const staticApi = {
   undoClipAction: readOnly,
   setClipArtist: readOnly,
   decideClipSong: readOnly,
+  nameClipSong: readOnly,
 }
 
 const liveApi = {
@@ -683,6 +685,8 @@ const liveApi = {
     req<ClipCard>(`/api/archive/moments/${momentId}/act`, { method: 'POST', body: JSON.stringify({ artist }) }),
   decideClipSong: (momentId: number, confirm: boolean) =>
     req<ClipCard>(`/api/archive/moments/${momentId}/song`, { method: 'POST', body: JSON.stringify({ confirm }) }),
+  nameClipSong: (momentId: number, title: string) =>
+    req<ClipCard>(`/api/archive/moments/${momentId}/song`, { method: 'POST', body: JSON.stringify({ title }) }),
 }
 
 export const api: typeof liveApi = STATIC ? { ...staticApi, publish: readOnly } : liveApi

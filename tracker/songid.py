@@ -225,6 +225,75 @@ def decide(conn, rendition_id: int, confirm: bool) -> dict:
     return {**s, "status": "confirmed" if confirm else "rejected"}
 
 
+def identify_new(conn, rendition_ids: list[int]) -> dict:
+    """On import: Shazam first (free), then ACRCloud only for what Shazam missed (paid, if its keys are set).
+    Each step is skipped, not failed, when it can't run; one video's problem never stops the rest."""
+    out = {"shazam": Counter(), "acrcloud": Counter(), "skipped": []}
+    if not config.ARCHIVE_SONGID_ON_IMPORT or not rendition_ids:
+        return {"skipped": ["song ID off"]} if not config.ARCHIVE_SONGID_ON_IMPORT else out
+    try:
+        import shazamio  # noqa: F401  (optional dependency)
+        have_shazam = True
+    except ImportError:
+        have_shazam = False
+        out["skipped"].append("shazamio isn't installed")
+    for provider, ready in ((PROVIDER, have_shazam), ("acrcloud", acr_ready())):
+        if not ready:
+            if provider == "acrcloud":
+                out["skipped"].append("ACRCloud keys not set")
+            continue
+        for rid in rendition_ids:
+            try:
+                res = run(conn, rid, provider=provider)
+                out["shazam" if provider == PROVIDER else "acrcloud"][res["status"]] += 1
+            except (clips.MediaError, LookupError) as exc:
+                log.info("song ID skipped for %s: %s", rid, exc)
+    return {k: dict(v) if isinstance(v, Counter) else v for k, v in out.items()}
+
+
+def set_song(conn, rendition_id: int, title: str) -> dict:
+    """You name the song yourself (nothing was detected, or it was wrong). It's your answer, so it's confirmed.
+    The act is the clip's artist; if the clip has none yet, the act whose setlist has that song."""
+    title = " ".join((title or "").split())[:120]
+    if not title:
+        raise ValueError("type the song's name")
+    r = conn.execute("SELECT * FROM renditions WHERE id=?", (rendition_id,)).fetchone()
+    if r is None:
+        raise LookupError("no such video")
+    bill = _bill(conn, r["uuid"])
+    if not bill:
+        raise ValueError("confirm this night in My shows first")
+    on_list = {norm(s): (a["artist"], s) for a in bill for s in a["songs"]}
+    clip_act = conn.execute("""SELECT a.artist FROM media m JOIN show_acts a ON a.show_id = m.show_id
+                               AND a.position = m.act_position WHERE m.uuid=?""", (r["uuid"],)).fetchone()
+    if norm(title) in on_list and (clip_act is None or on_list[norm(title)][0] == clip_act["artist"]):
+        act, title = on_list[norm(title)]  # the setlist's spelling
+    elif clip_act:
+        act = clip_act["artist"]
+    elif len(bill) == 1:
+        act = bill[0]["artist"]
+    else:
+        raise ValueError("say who's in the clip first (that song isn't on this night's setlists)")
+    conn.execute("""INSERT INTO clip_songs (rendition_id, fingerprint, title, artist, act, on_setlist, hits, tries, status,
+                                            provider, checked_at) VALUES (?,?,?,?,?,?,0,0,'confirmed','you',?)
+                    ON CONFLICT (rendition_id, fingerprint) DO UPDATE SET title=excluded.title, artist=excluded.artist,
+                      act=excluded.act, on_setlist=excluded.on_setlist, status='confirmed', provider='you',
+                      checked_at=excluded.checked_at""",
+                 (rendition_id, r["fingerprint"], title, act, act, int(norm(title) in on_list), now_iso()))
+    conn.commit()
+    decide(conn, rendition_id, True)  # names the clip's artist too, if it had none
+    return song_for(conn, rendition_id)
+
+
+def setlist_for(conn, uuid: str) -> list[str]:
+    """Songs to suggest when you type one: the clip's act's setlist, else the whole night's."""
+    act = conn.execute("""SELECT a.songs FROM media m JOIN show_acts a ON a.show_id = m.show_id
+                          AND a.position = m.act_position WHERE m.uuid=?""", (uuid,)).fetchone()
+    if act and json.loads(act["songs"] or "[]"):
+        return json.loads(act["songs"])
+    return list(dict.fromkeys(s for a in _bill(conn, uuid) for s in a["songs"]))
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)

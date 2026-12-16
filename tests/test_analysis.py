@@ -265,3 +265,44 @@ def test_acrcloud_tries_only_the_misses_signs_its_requests_and_is_judged_by_the_
     row = conn.execute("SELECT provider, status FROM clip_songs").fetchone()
     assert tuple(row) == ("acrcloud", "suggested")
     assert songid.run(conn, rid, provider="acrcloud")["cached"]  # done: not asked again
+
+
+@needs_ffmpeg
+def test_you_can_name_a_song_yourself(conn, tmp_path):
+    src = make_video(tmp_path / "v.mov", 9)
+    archive.ingest(conn, [item("v", "2024-05-01T21:30:00-04:00", 9)])
+    sid = conn.execute("SELECT id FROM shows").fetchone()["id"]
+    archive.confirm(conn, sid, artists=["Velvet Static", "Moth Parade"], venue="Union Transfer")
+    conn.execute("UPDATE show_acts SET songs=? WHERE artist='Velvet Static'", (json.dumps(["Glass Hour", "Night Swim"]),))
+    clips.add(conn, "v", src)
+    [card] = clips.picks(conn, DAY)["cards"]
+    assert card["song"] is None and card["setlist"] == ["Glass Hour", "Night Swim"]  # whole night: no act yet
+    with pytest.raises(ValueError, match="say who's in the clip first"):
+        clips.name_song(conn, card["moment_id"], "Some Unlisted Song")
+    card = clips.name_song(conn, card["moment_id"], "  glass   hour ")   # on Velvet Static's setlist
+    assert card["song"]["title"] == "Glass Hour" and card["song"]["status"] == "confirmed"
+    assert card["facts"]["artist"] == "Velvet Static" and card["facts"]["song"] == "Glass Hour"
+    card = clips.name_song(conn, card["moment_id"], "Brand New One")     # not on the setlist: kept as you typed it
+    assert card["song"]["title"] == "Brand New One" and card["song"]["provider"] == "you"
+    with pytest.raises(ValueError):
+        clips.name_song(conn, card["moment_id"], "   ")
+
+
+def test_import_runs_shazam_then_acrcloud_only_on_its_misses(conn, monkeypatch):
+    from tracker import config, songid
+    monkeypatch.setattr(config, "ARCHIVE_SONGID_ON_IMPORT", True)
+    monkeypatch.setattr(songid, "acr_ready", lambda: True)
+    import sys, types
+    monkeypatch.setitem(sys.modules, "shazamio", types.ModuleType("shazamio"))
+    calls = []
+
+    def fake_run(conn, rid, force=False, provider="shazamio"):
+        calls.append((provider, rid))
+        found = provider == "shazamio" and rid == 1 or provider == "acrcloud" and rid == 2
+        if provider == "acrcloud" and rid == 1:
+            return {"cached": True, "status": "suggested"}  # Shazam already found it: not asked again
+        return {"cached": False, "status": "suggested" if found else "none"}
+    monkeypatch.setattr(songid, "run", fake_run)
+    out = songid.identify_new(conn, [1, 2, 3])
+    assert [c for c in calls if c[0] == "shazamio"] == [("shazamio", 1), ("shazamio", 2), ("shazamio", 3)]
+    assert out["shazam"] == {"suggested": 1, "none": 2} and out["acrcloud"]["suggested"] == 2

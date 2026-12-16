@@ -28,6 +28,9 @@ def no_real_services(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "REMOTE_EMAILS", set())
     monkeypatch.setattr(config, "RUN_LOCK", tmp_path / "pipeline.lock")  # never contend with a real run
     monkeypatch.setattr(config, "EXPERIENCE_SOURCES", [])  # or read Center City District / the waterfront (P2-14)
+    for name in ("GEMINI_API_KEY", "ACRCLOUD_HOST", "ACRCLOUD_ACCESS_KEY", "ACRCLOUD_ACCESS_SECRET"):
+        monkeypatch.delenv(name, raising=False)  # or send footage to Gemini / ACRCloud
+    monkeypatch.setattr(config, "ARCHIVE_SONGID_ON_IMPORT", False)  # or send audio to Shazam
     from tracker import api, listening
     monkeypatch.setattr(listening, "_cache", {})
     monkeypatch.setattr(api, "LOCAL_HOSTS", api.LOCAL_HOSTS | {"testserver"})  # TestClient's Host header

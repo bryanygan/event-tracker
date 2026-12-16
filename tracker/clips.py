@@ -239,10 +239,13 @@ def import_folder(conn, folder: Path | str) -> dict:
             failed.append({"uuid": item.get("uuid"), "file": name, "error": str(exc)})
     added = [d for d in done if d["changed"]]
     from . import analysis  # long recordings: find their moments before pre-cutting (analysis imports this module)
-    analysed = analysis.run_long(conn, rendition_ids=[d["rendition_id"] for d in added])
-    precut = prerender(conn, [d["rendition_id"] for d in added]) if config.ARCHIVE_PRERENDER else 0
+    ids = [d["rendition_id"] for d in added]
+    analysed = analysis.run_long(conn, rendition_ids=ids)
+    from . import songid  # Shazam, then ACRCloud for its misses (needs the analysed moments to aim at)
+    songs = songid.identify_new(conn, ids)
+    precut = prerender(conn, ids) if config.ARCHIVE_PRERENDER else 0
     return {"added": added, "unchanged": sum(1 for d in done if not d["changed"]), "failed": failed,
-            "analysed": analysed, "pre_cut": precut}
+            "analysed": analysed, "songs": songs, "pre_cut": precut}
 
 
 # --- facts for a clip --------------------------------------------------------------------------------------------
@@ -478,7 +481,8 @@ def _card(conn, moment_id: int) -> dict | None:
         "stale": r["fingerprint"] != r["rfp"],
         "facts": {k: f.get(k) for k in ("artist", "venue", "year", "role", "headliners", "bill", "artist_source", "song")
                   if f.get(k)},
-        "song": song and {k: song[k] for k in ("title", "act", "on_setlist", "status")},
+        "song": song and {k: song[k] for k in ("title", "act", "on_setlist", "status", "provider")},
+        "setlist": songid.setlist_for(conn, r["uuid"]) if f.get("bill") else [],  # suggestions when you type one
         "hdr": bool(r["hdr"]), "has_audio": bool(r["has_audio"]),
         "alternatives": others_r,
         "other_moments": others,
@@ -589,6 +593,18 @@ def undo(conn, action_id: int) -> dict:
         conn.execute("UPDATE clip_actions SET undone_at=? WHERE id=?", (now_iso(), action_id))
         conn.commit()
     return dict(conn.execute("SELECT * FROM clip_actions WHERE id=?", (action_id,)).fetchone())
+
+
+def name_song(conn, moment_id: int, title: str, rewrite: bool = True) -> dict:
+    """You type the song (none detected, or the suggestion was wrong). Returns the updated card."""
+    from . import songid
+    row = conn.execute("SELECT rendition_id FROM moments WHERE id=?", (moment_id,)).fetchone()
+    if row is None:
+        raise LookupError("no such moment")
+    songid.set_song(conn, row["rendition_id"], title)
+    if rewrite:
+        _rewrite(conn, moment_id)
+    return _card(conn, moment_id)
 
 
 def decide_song(conn, moment_id: int, confirm: bool, rewrite: bool = True) -> dict:

@@ -93,6 +93,8 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
   const [c, setCard] = useState(initial)  // replaced when you say who's in it (new facts, new captions)
   const [who, setWho] = useState(false)
   const [pending, setPending] = useState<string | null>(null)  // the chip you just tapped, until it's saved
+  const [addingSong, setAddingSong] = useState(false)
+  const [songText, setSongText] = useState('')
   const [e, setE] = useState<Edits>(() => loadEdits(initial))
   const [full, setFull] = useState(false)
   const [more, setMore] = useState(false)
@@ -143,6 +145,16 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
     if (video.current && !full) video.current.currentTime = start / 1000
   }
 
+  const nameSong = async (title: string) => {
+    setPending('s:name')
+    try {
+      const next = await api.nameClipSong(c.moment_id, title.trim())
+      setCard(next); setAddingSong(false); setSongText('')
+      setE({ ...e, overlay: 0, description: 0 })
+      say({ text: `Saved: ${next.song?.title ?? title}` })
+    } catch (err) { say({ text: (err as Error).message }) }
+    setPending(null)
+  }
   const decideSong = async (confirm: boolean) => {
     setPending(confirm ? 's:yes' : 's:no')
     try {
@@ -247,6 +259,20 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
         )}
         {c.song && c.song.status === 'confirmed' && (
           <p className="small">♪ {c.song.title} <button className="link small" onClick={() => decideSong(false)}>not it?</button></p>
+        )}
+        {f.bill && (!c.song || c.song.status === 'rejected') && (
+          addingSong ? (
+            <form className="add-song" onSubmit={(ev) => { ev.preventDefault(); nameSong(songText) }}>
+              <input list={`setlist-${c.moment_id}`} value={songText} autoFocus placeholder="Song name"
+                     onChange={(ev) => setSongText(ev.target.value)} />
+              <datalist id={`setlist-${c.moment_id}`}>{c.setlist.map((s) => <option key={s} value={s} />)}</datalist>
+              <button type="submit" className={pending === 's:name' ? 'chip pending' : 'chip'}
+                      disabled={pending !== null || !songText.trim()}>{pending === 's:name' ? 'Saving…' : 'Save'}</button>
+              <button type="button" className="link small" onClick={() => setAddingSong(false)}>cancel</button>
+            </form>
+          ) : (
+            <button className="link small" onClick={() => setAddingSong(true)}>+ Add the song</button>
+          )
         )}
         {c.other_moments.length > 0 && (
           <div className="chips moments">
