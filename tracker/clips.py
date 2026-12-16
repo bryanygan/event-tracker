@@ -339,9 +339,9 @@ def _score(r: dict, viewed_recently: int) -> float:
     fresh = max(0.0, 1 - 0.34 * viewed_recently)
     score = (25 * parts["moment"] + 20 * parts["audio"] + 15 * parts["visual"] + 15 * parts["opening"]
              + 10 * parts["caption_potential"] + 10 * fresh + 5 * bool(r["favorite"]))
-    # your edit, not the original it was made from (both share the media row's "edited" flag)
-    deliberate = bool(r["duplicate_of"]) or r["version"] == "edited"
-    return round(score + (0.5 if deliberate else 0), 2)
+    # deliberate choices break ties: a trim you saved, and your edit over the original it was made from (both
+    # renditions share the media row's "edited" flag, so only the edited version counts)
+    return round(score + 0.5 * bool(r["duplicate_of"]) + 0.5 * (r["version"] == "edited"), 2)
 
 
 def _eligible(conn, today: date) -> list[dict]:

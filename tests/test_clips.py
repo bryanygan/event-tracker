@@ -225,15 +225,17 @@ def test_no_archive_data_in_any_public_snapshot_file(conn, videos, tmp_path, mon
 
 
 def test_your_photos_edit_is_the_card_and_a_pre_cut_is_not_a_download(conn, videos):
-    archive.ingest(conn, [{**item("vid", "2024-05-01T21:30:00-04:00", 9), "edited": True}])
+    # a trim saved from a longer video (both its files get the trim bonus) that you also edited in Photos
+    archive.ingest(conn, [item("long", "2024-05-01T21:30:00-04:00", 75),
+                          {**item("vid", "2024-05-01T21:30:01-04:00", 9), "edited": True}])
     sid = conn.execute("SELECT id FROM shows").fetchone()["id"]
     archive.confirm(conn, sid, artists=["Velvet Static"], venue="Union Transfer")
     clips.add(conn, "vid", videos["other"])                    # Photos' original
-    clips.add(conn, "vid", videos["edit"], version="edited")   # your edit of it, its own file and timeline
+    clips.add(conn, "vid", videos["trim"], version="edited")   # your edit of it, its own file and timeline
     [card] = clips.picks(conn, DAY)["cards"]
     assert card["version"] == "edited" and [a["version"] for a in card["alternatives"]] == ["original"]
     assert clips.prerender(conn) == 2
     assert conn.execute("SELECT COUNT(*) FROM clip_exports").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM clip_actions WHERE action='exported'").fetchone()[0] == 0
     out = clips.export(conn, card["moment_id"])  # the suggested range: already cut
-    assert conn.execute("SELECT COUNT(*) FROM clip_exports").fetchone()[0] == 2 and out["seconds"] == 6.0
+    assert conn.execute("SELECT COUNT(*) FROM clip_exports").fetchone()[0] == 2 and out["seconds"] == 12.0
