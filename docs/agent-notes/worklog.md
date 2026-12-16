@@ -402,4 +402,9 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   analysed moment found 4/23, three spread 5/23, about one per 10 s (max 6) 8/23, all agreeing with the night's
   setlist or bill; a fan re-upload was rejected. Misses: clips of 12 s or less (one snippet) and crowd-heavy audio.
   Clip captions: 179 lines for 26 moments, 3 dropped by the checks, $0.14. Paid total so far $0.44 of the $2 cap.
+- Mac → PC transfers: Tailscale had been relaying (DERP, about 0.5 MB/s). Both ends have easy NAT and UDP (PC
+  router: UPnP), and the PC firewall already allows Tailscale. A few pings were enough for it to go direct:
+  100 MB took 57 s (about 14 Mbps), with 4 parallel copies no faster. The tunnel between the two networks is the
+  limit, not SSH or the disks (Mac uplink 43 Mbps, PC downlink 84 Mbps). NordVPN is installed on the PC but isn't
+  the default route. `scripts/mac/send_to_pc.sh` pings until the path is direct, then copies and imports.
 
