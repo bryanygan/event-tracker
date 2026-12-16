@@ -73,6 +73,10 @@ def test_confirm_with_roles_splits_rating_and_notes(client):
     d = client.get(f"/api/archive/shows/{client.sid}").json()
     assert d["rating"] is None and d["notes"] is None
     assert [s["id"] for s in client.get("/api/archive/shows?which=confirmed").json()] == [client.sid]
+    c.execute("UPDATE show_acts SET role=NULL WHERE show_id=?", (client.sid,))  # confirmed before roles existed
+    c.commit()
+    [row] = client.get("/api/archive/shows?which=confirmed").json()
+    assert [a["role"] for a in row["acts"]] == ["headliner", "opener", "opener"]
 
 
 def test_bad_input_is_a_400_and_nothing_changes(client):

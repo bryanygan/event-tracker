@@ -48,7 +48,8 @@ def overview(conn, which: str = "waiting") -> list[dict]:
     out = [_summary(s, guesses.get(s["id"])) for s in rows]
     acts = {}
     for a in conn.execute("SELECT show_id, artist, role, position FROM show_acts ORDER BY show_id, position"):
-        acts.setdefault(a["show_id"], []).append({"artist": a["artist"], "role": a["role"]})
+        role = a["role"] or ("headliner" if a["position"] == 0 else "opener")  # confirmed before roles existed
+        acts.setdefault(a["show_id"], []).append({"artist": a["artist"], "role": role})
     for s in out:
         s["acts"] = acts.get(s["id"], [])
     return sorted(out, key=lambda s: s["tiny"])  # stable: probably-not-shows last
