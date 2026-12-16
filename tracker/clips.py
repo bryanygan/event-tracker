@@ -123,21 +123,43 @@ def _atomic(dest: Path, make) -> None:
         tmp.unlink(missing_ok=True)
 
 
+# HDR (iPhone HLG) to normal-range colour for previews and posters, which are 8-bit H.264 / JPEG. Needs ffmpeg
+# with zscale (the Windows "full" builds have it); without it the preview is made anyway, just paler.
+_TONEMAP = ("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,"
+            "zscale=t=bt709:m=bt709:r=tv,format=yuv420p")
+
+
+def _video_filters(info: dict, tonemap: bool) -> str:
+    return (_TONEMAP + "," if tonemap and info.get("hdr") else "") + _short_side_scale()
+
+
+def _with_tonemap(make, info: dict) -> None:
+    """make(tonemap) with the HDR conversion, falling back to none if this ffmpeg can't do it."""
+    if not info.get("hdr"):
+        return make(False)
+    try:
+        make(True)
+    except MediaError:
+        log.warning("HDR tonemap unavailable in this ffmpeg; making the preview without it")
+        make(False)
+
+
 def make_preview(source: Path, dest: Path, info: dict) -> None:
     """A small phone copy with sound. Same start and length as the source; no location or other metadata."""
     audio = ["-c:a", "aac", "-b:a", "128k"] if info["has_audio"] else ["-an"]
-    _atomic(dest, lambda tmp: _run([config.FFMPEG, "-nostdin", "-y", "-i", str(source), "-map", "0:v:0",
-                                    *(["-map", "0:a:0"] if info["has_audio"] else []),
-                                    "-vf", _short_side_scale(), "-c:v", "libx264", "-preset", "veryfast",
-                                    "-crf", "28", "-pix_fmt", "yuv420p", *audio, "-map_metadata", "-1",
-                                    "-movflags", "+faststart", str(tmp)]))
+    _with_tonemap(lambda tm: _atomic(dest, lambda tmp: _run([
+        config.FFMPEG, "-nostdin", "-y", "-i", str(source), "-map", "0:v:0",
+        *(["-map", "0:a:0"] if info["has_audio"] else []),
+        "-vf", _video_filters(info, tm), "-c:v", "libx264", "-preset", "veryfast",
+        "-crf", "28", "-pix_fmt", "yuv420p", *audio, "-map_metadata", "-1",
+        "-movflags", "+faststart", str(tmp)])), info)
 
 
 def make_poster(source: Path, dest: Path, info: dict) -> None:
     at = min(1.0, info["duration_ms"] / 2000)
-    _atomic(dest, lambda tmp: _run([config.FFMPEG, "-nostdin", "-y", "-ss", f"{at:.3f}", "-i", str(source),
-                                    "-frames:v", "1", "-vf", _short_side_scale(), "-map_metadata", "-1",
-                                    "-q:v", "4", str(tmp)]))
+    _with_tonemap(lambda tm: _atomic(dest, lambda tmp: _run([
+        config.FFMPEG, "-nostdin", "-y", "-ss", f"{at:.3f}", "-i", str(source), "-frames:v", "1",
+        "-vf", _video_filters(info, tm), "-map_metadata", "-1", "-q:v", "4", str(tmp)])), info)
 
 
 # --- add ---------------------------------------------------------------------------------------------------------
