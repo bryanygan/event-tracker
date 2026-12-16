@@ -591,15 +591,22 @@ def undo(conn, action_id: int) -> dict:
     return dict(conn.execute("SELECT * FROM clip_actions WHERE id=?", (action_id,)).fetchone())
 
 
-def decide_song(conn, moment_id: int, confirm: bool) -> dict:
+def decide_song(conn, moment_id: int, confirm: bool, rewrite: bool = True) -> dict:
     """Your yes/no to the card's "is this {song}?". Returns the updated card."""
     from . import songid
     row = conn.execute("SELECT rendition_id FROM moments WHERE id=?", (moment_id,)).fetchone()
     if row is None:
         raise LookupError("no such moment")
     songid.decide(conn, row["rendition_id"], confirm)
-    _rewrite(conn, moment_id)
+    if rewrite:
+        _rewrite(conn, moment_id)
     return _card(conn, moment_id)
+
+
+def rewrite_later(moment_id: int) -> None:
+    """_rewrite on its own connection, after the response (the API's background task): your tap returns at once."""
+    with closing(db.connect()) as conn:
+        _rewrite(conn, moment_id)
 
 
 def _rewrite(conn, moment_id: int) -> None:
@@ -613,7 +620,7 @@ def _rewrite(conn, moment_id: int) -> None:
         log.info("clip lines not rewritten: %s", exc)
 
 
-def assign_act(conn, moment_id: int, artist: str | None) -> dict:
+def assign_act(conn, moment_id: int, artist: str | None, rewrite: bool = True) -> dict:
     """You say which act this clip is (one of that night's bill), or None for "not sure". Kept by name on the video,
     so it survives My shows reordering the bill; returns the card with its new facts and captions."""
     r = conn.execute("""SELECT r.uuid, m.show_id, s.status FROM moments mo JOIN renditions r ON r.id = mo.rendition_id
@@ -633,7 +640,8 @@ def assign_act(conn, moment_id: int, artist: str | None) -> dict:
         conn.execute("UPDATE media SET act_artist=?, act_position=? WHERE uuid=?",
                      (hit["artist"], hit["position"], r["uuid"]))
     conn.commit()
-    _rewrite(conn, moment_id)
+    if rewrite:
+        _rewrite(conn, moment_id)
     return _card(conn, moment_id)
 
 

@@ -92,6 +92,7 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
 }) {
   const [c, setCard] = useState(initial)  // replaced when you say who's in it (new facts, new captions)
   const [who, setWho] = useState(false)
+  const [pending, setPending] = useState<string | null>(null)  // the chip you just tapped, until it's saved
   const [e, setE] = useState<Edits>(() => loadEdits(initial))
   const [full, setFull] = useState(false)
   const [more, setMore] = useState(false)
@@ -143,20 +144,24 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
   }
 
   const decideSong = async (confirm: boolean) => {
+    setPending(confirm ? 's:yes' : 's:no')
     try {
       const next = await api.decideClipSong(c.moment_id, confirm)
       setCard(next)
       setE({ ...e, overlay: 0, description: 0 })
       say({ text: confirm ? `Saved: ${c.song?.title}. Captions can name it now` : 'Okay, the song stays unnamed' })
     } catch (err) { say({ text: (err as Error).message }) }
+    setPending(null)
   }
   const setArtist = async (artist: string | null) => {
+    setPending(`a:${artist ?? ''}`)
     try {
       const next = await api.setClipArtist(c.moment_id, artist)
       setCard(next); setWho(false)
       setE({ ...e, overlay: 0, description: 0 })  // the lines are rewritten for the new artist
       say({ text: artist ? `Saved: this is ${artist}` : 'Artist cleared for this clip' })
     } catch (err) { say({ text: (err as Error).message }) }
+    setPending(null)
   }
   const overlay = c.overlays[e.overlay]?.text ?? ''
   const description = c.descriptions[e.description] ?? ''
@@ -213,11 +218,13 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
             <span className="small muted">{f.artist ? 'Who is this?' : 'Who is this? Tap to name the artist on this clip'}</span>
             <div className="chips">
               {f.bill.map((a) => (
-                <button key={a} className={a === f.artist ? 'chip on' : 'chip'} onClick={() => setArtist(a)}>
-                  {a}{c.song?.act === a && c.song.status !== 'rejected' ? ' ♪' : ''}
+                <button key={a} className={pending === `a:${a}` ? 'chip pending' : a === f.artist ? 'chip on' : 'chip'}
+                        disabled={pending !== null} onClick={() => setArtist(a)}>
+                  {pending === `a:${a}` ? `Saving ${a}…` : a}{c.song?.act === a && c.song.status !== 'rejected' ? ' ♪' : ''}
                 </button>
               ))}
-              <button className="chip" onClick={() => setArtist(null)}>Not sure</button>
+              <button className={pending === 'a:' ? 'chip pending' : 'chip'} disabled={pending !== null}
+                      onClick={() => setArtist(null)}>{pending === 'a:' ? 'Saving…' : 'Not sure'}</button>
             </div>
           </div>
         )}
@@ -231,8 +238,10 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
             <span className="small">Sounds like <strong>{c.song.title}</strong>{c.song.act ? ` (${c.song.act})` : ''}
               {c.song.on_setlist ? ', on that night\'s setlist' : ''}. Is it?</span>
             <div className="chips">
-              <button className="chip" onClick={() => decideSong(true)}>Yes</button>
-              <button className="chip" onClick={() => decideSong(false)}>No</button>
+              <button className={pending === 's:yes' ? 'chip pending' : 'chip'} disabled={pending !== null}
+                      onClick={() => decideSong(true)}>{pending === 's:yes' ? 'Saving…' : 'Yes'}</button>
+              <button className={pending === 's:no' ? 'chip pending' : 'chip'} disabled={pending !== null}
+                      onClick={() => decideSong(false)}>{pending === 's:no' ? 'Saving…' : 'No'}</button>
             </div>
           </div>
         )}

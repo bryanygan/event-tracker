@@ -18,7 +18,7 @@ from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -754,8 +754,11 @@ class ClipSong(BaseModel):
 
 
 @app.post("/api/archive/moments/{moment_id}/song")
-def archive_clip_song(moment_id: int, body: ClipSong, c=Depends(get_db)):
-    return _clip_call(clips.decide_song, c, moment_id, body.confirm)
+def archive_clip_song(moment_id: int, body: ClipSong, background: BackgroundTasks, c=Depends(get_db)):
+    """Saved at once; this clip's written captions are redone after the response (they need a model call)."""
+    card = _clip_call(clips.decide_song, c, moment_id, body.confirm, rewrite=False)
+    background.add_task(clips.rewrite_later, moment_id)
+    return card
 
 
 class ClipArtist(BaseModel):
@@ -763,9 +766,12 @@ class ClipArtist(BaseModel):
 
 
 @app.post("/api/archive/moments/{moment_id}/act")
-def archive_clip_act(moment_id: int, body: ClipArtist, c=Depends(get_db)):
-    """You say who's in this clip (one tap on the card). Returns the card with its new facts and captions."""
-    return _clip_call(clips.assign_act, c, moment_id, body.artist)
+def archive_clip_act(moment_id: int, body: ClipArtist, background: BackgroundTasks, c=Depends(get_db)):
+    """You say who's in this clip (one tap on the card). Returns the card with its new facts and template captions
+    at once; the lines written from this clip are redone in the background and show on the next load."""
+    card = _clip_call(clips.assign_act, c, moment_id, body.artist, rewrite=False)
+    background.add_task(clips.rewrite_later, moment_id)
+    return card
 
 
 @app.post("/api/archive/actions/{action_id}/undo")

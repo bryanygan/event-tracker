@@ -323,3 +323,6 @@ table.bill button.copy { margin-right: 3px; }
 .show-item { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 0.75rem; color: var(--muted); text-decoration: none; }
 .show-item img { width: 120px; height: 120px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); background: var(--line); }
 .show-item.missing { width: 120px; height: 120px; display: flex; align-items: center; justify-content: center; text-align: center; border: 1px dashed var(--line); border-radius: 6px; }
+.chip:active { transform: scale(0.96); }
+.chip.pending { background: var(--accent); color: var(--accent-text); opacity: 0.75; }
+.chip:disabled:not(.pending) { opacity: 0.5; }
