@@ -7,6 +7,7 @@ its last line is "DONE {...}" or "FAILED ...".
     .venv\\Scripts\\python -m tracker.clip_batch run data\\archive\\incoming\\batch3     # here, in this window
     .venv\\Scripts\\python -m tracker.clip_batch start data\\archive\\incoming\\batch3   # detached: outlives SSH
     .venv\\Scripts\\python -m tracker.clip_batch prune data\\archive\\incoming\\pilot
+    .venv\\Scripts\\python -m tracker.clip_batch tidy                # delete cached cuts no card shows any more
 """
 from __future__ import annotations
 
@@ -138,7 +139,8 @@ def run(conn, folder: Path | str, say=print) -> dict:
     result["spent_total_usd"] = round(analysis.spent(conn), 4)
     result["budget_usd"] = config.ARCHIVE_ANALYSIS_BUDGET_USD
     result["prune"] = prune(conn, folder)
-    say(f"freed {result['prune']['freed_gb']} GB from the batch folder"
+    result["exports"] = clips.prune_exports(conn)  # cached cuts of moments a later analysis replaced
+    say(f"freed {result['prune']['freed_gb']} GB from the batch folder and {result['exports']['freed_gb']} GB of old cuts"
         + (f"; kept {len(result['prune']['kept'])} file(s) not safely imported" if result["prune"]["kept"] else ""))
     return result
 
@@ -166,7 +168,13 @@ def main(argv=None) -> None:
     for name, what in (("run", "import a batch folder and finish it"), ("prune", "only delete safely imported copies"),
                        ("start", "run, detached (keeps going if the SSH session that started it drops)")):
         sub.add_parser(name, help=what).add_argument("folder")
+    p = sub.add_parser("tidy", help="delete cached cuts of moments no card shows any more (re-cut on demand)")
+    p.add_argument("--keep-days", type=float, default=2, help="keep cuts made this recently (default 2)")
     args = ap.parse_args(argv)
+    if args.cmd == "tidy":
+        with closing(db.connect()) as conn:
+            print(json.dumps(clips.prune_exports(conn, args.keep_days)))
+        return
     if args.cmd == "pick":
         with closing(db.connect()) as conn:
             picked, summary = pick(conn, args.n)

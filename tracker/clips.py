@@ -323,6 +323,29 @@ def _active(conn, action: str, since: str | None = None) -> dict[int, dict]:
     return {r["moment_id"]: dict(r) for r in conn.execute(sql + " ORDER BY id", args)}
 
 
+ORIGIN_RANK = {"gemini": 0, "local-audio": 1, "fixture": 2, "whole": 9}
+
+
+def _best_only(conn, rows: list) -> list:
+    """Per video, only the best analysis's moments: a video model over audio-only over the unanalysed "whole" one.
+    A video the best analysis rejected ("nothing worth posting") sits out."""
+    best: dict[int, int] = {}
+    for r in rows:
+        best[r["rendition_id"]] = min(best.get(r["rendition_id"], 9), ORIGIN_RANK.get(r["origin"], 5))
+    rejected = {a["rendition_id"] for a in conn.execute(
+        """SELECT a.rendition_id FROM analyses a JOIN renditions r ON r.id = a.rendition_id AND r.fingerprint = a.fingerprint
+           WHERE a.provider='gemini' AND a.status='ready' AND a.rejection_reason IS NOT NULL""")}
+    return [r for r in rows if ORIGIN_RANK.get(r["origin"], 5) == best[r["rendition_id"]]
+            and r["rendition_id"] not in rejected]
+
+
+def _current_moments(conn) -> list:
+    """The moments cards can show right now (each video's best analysis)."""
+    return _best_only(conn, conn.execute(
+        """SELECT mo.id, mo.rendition_id, mo.origin, mo.start_ms, mo.end_ms FROM moments mo
+           JOIN renditions r ON r.id = mo.rendition_id AND r.fingerprint = mo.fingerprint""").fetchall())
+
+
 def _candidates(conn, today: date) -> list[dict]:
     """Every current moment of every ready, active video, with what the picker needs."""
     rows = [dict(r) for r in conn.execute(
@@ -333,14 +356,7 @@ def _candidates(conn, today: date) -> list[dict]:
            WHERE me.removed = 0 AND me.kind = 'video'""")]
     # per video, only the best analysis's moments: a video model over audio-only over the unanalysed "whole" one.
     # A video the best analysis rejected ("nothing worth posting") sits out of picks.
-    rank = {"gemini": 0, "local-audio": 1, "fixture": 2, "whole": 9}
-    best: dict[int, int] = {}
-    for r in rows:
-        best[r["rendition_id"]] = min(best.get(r["rendition_id"], 9), rank.get(r["origin"], 5))
-    rejected = {a["rendition_id"] for a in conn.execute(
-        """SELECT a.rendition_id FROM analyses a JOIN renditions r ON r.id = a.rendition_id AND r.fingerprint = a.fingerprint
-           WHERE a.provider='gemini' AND a.status='ready' AND a.rejection_reason IS NOT NULL""")}
-    rows = [r for r in rows if rank.get(r["origin"], 5) == best[r["rendition_id"]] and r["rendition_id"] not in rejected]
+    rows = _best_only(conn, rows)
     durations = {r["uuid"]: r["duration"] for r in conn.execute("SELECT uuid, duration FROM media")}
     for r in rows:
         parent = r["duplicate_of"]
@@ -753,16 +769,15 @@ def _encoders(hdr: bool, mbps: int) -> tuple[list[str] | None, list[str]]:
 
 
 def prerender(conn, rendition_ids: list[int] | None = None) -> int:
-    """Cut each video's suggested range now, so "Save video" on an unchanged pick is instant. Not recorded as an
-    export (nobody downloaded anything)."""
-    sql = """SELECT mo.id, mo.rendition_id, mo.start_ms, mo.end_ms FROM moments mo
-             JOIN renditions r ON r.id = mo.rendition_id AND r.fingerprint = mo.fingerprint
-             WHERE NOT EXISTS (SELECT 1 FROM clip_exports x WHERE x.rendition_id = mo.rendition_id
-                               AND x.start_ms = mo.start_ms AND x.end_ms = mo.end_ms)"""
-    rows = conn.execute(sql).fetchall()
+    """Cut the suggested ranges of the moments cards show now (each video's best analysis), so "Save video" on an
+    unchanged pick is instant. Not recorded as an export (nobody downloaded anything)."""
+    have = {(x["rendition_id"], x["start_ms"], x["end_ms"]) for x in conn.execute(
+        "SELECT rendition_id, start_ms, end_ms FROM clip_exports")}
     made = 0
-    for m in rows:
+    for m in _current_moments(conn):
         if rendition_ids is not None and m["rendition_id"] not in rendition_ids:
+            continue
+        if (m["rendition_id"], m["start_ms"], m["end_ms"]) in have:
             continue
         try:
             export(conn, m["id"], record=False)
@@ -770,6 +785,25 @@ def prerender(conn, rendition_ids: list[int] | None = None) -> int:
         except (MediaError, ValueError) as exc:
             log.warning("pre-cut of moment %s skipped: %s", m["id"], exc)
     return made
+
+
+def prune_exports(conn, keep_days: float = 2) -> dict:
+    """Exports are a cache (any range is cut again in seconds when asked). Delete the ones that aren't a current
+    moment's range (a later analysis replaced it, or you saved a custom range), unless made in the last keep_days."""
+    current = {(m["rendition_id"], m["start_ms"], m["end_ms"]) for m in _current_moments(conn)}
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=keep_days)).replace(microsecond=0).isoformat()
+    removed, freed = 0, 0
+    for x in conn.execute("SELECT * FROM clip_exports").fetchall():
+        if (x["rendition_id"], x["start_ms"], x["end_ms"]) in current or x["created_at"] > cutoff:
+            continue
+        path = resolve(x["path"])
+        if path is not None:
+            freed += path.stat().st_size
+            path.unlink()
+        conn.execute("DELETE FROM clip_exports WHERE id=?", (x["id"],))
+        removed += 1
+    conn.commit()
+    return {"removed": removed, "freed_gb": round(freed / 1e9, 2)}
 
 
 def export_file(conn, export_id: int) -> tuple[Path, str] | None:

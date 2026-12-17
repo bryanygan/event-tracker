@@ -76,3 +76,22 @@ def test_pick_takes_turns_across_confirmed_nights_favorites_first_and_skips_what
     picked, summary = clip_batch.pick(conn, 3)
     assert [r["uuid"] for r in picked] == ["n1-fav", "n2-a", "n1-long"]
     assert summary["available"] == 4 and summary["nights"] == 2 and summary["favorites"] == 1
+
+
+def test_only_current_moments_are_pre_cut_and_replaced_cuts_are_tidied(conn, tmp_path, monkeypatch):
+    from tracker import config
+    archive.ingest(conn, [item("a", "2024-05-01T21:30:00-04:00", 6)])
+    folder = batch(tmp_path, ["a"])
+    clips.import_folder(conn, folder)
+    rid, fp = conn.execute("SELECT id, fingerprint FROM renditions").fetchone()
+    assert clips.prerender(conn) == 1  # the whole clip (no analysis yet)
+    old = conn.execute("SELECT path FROM clip_exports").fetchone()[0]
+    # a better analysis arrives: only its moment is cut; the "whole" cut is no card's any more
+    conn.execute("""INSERT INTO moments (rendition_id, fingerprint, origin, start_ms, end_ms, reason, created_at)
+                    VALUES (?, ?, 'gemini', 1000, 4000, 'drop', '2026-12-17T00:00:00+00:00')""", (rid, fp))
+    assert clips.prerender(conn) == 1
+    assert clips.prune_exports(conn)["removed"] == 0  # made just now: kept for a while
+    conn.execute("UPDATE clip_exports SET created_at='2026-01-01T00:00:00+00:00'")
+    out = clips.prune_exports(conn)
+    assert out["removed"] == 1 and not (clips.root() / old).exists()
+    assert [tuple(r) for r in conn.execute("SELECT start_ms, end_ms FROM clip_exports")] == [(1000, 4000)]
