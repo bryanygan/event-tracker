@@ -1,7 +1,9 @@
 #!/bin/zsh
 # Send a folder from export_clips.py (or export_thumbs.py) to the PC and import it there. Run on the Mac.
 #
-#   scripts/mac/send_to_pc.sh data/archive/incoming/pilot            # videos: tracker.clips import
+#   scripts/mac/send_to_pc.sh data/archive/incoming/batch3           # videos: tracker.clip_batch (import, Gemini,
+#                                                                    # lines, pre-cuts, frees the PC's batch copy)
+#   scripts/mac/send_to_pc.sh data/archive/incoming/batch3 import    # videos: just tracker.clips import
 #   scripts/mac/send_to_pc.sh data/archive/incoming/thumbs1 thumbs   # preview images: tracker.clips thumbs
 #
 # Uses the "minipc" SSH alias (~/.ssh/config, over Tailscale). Tailscale falls back to a relay when the link has
@@ -9,12 +11,13 @@
 # (an open copy moves onto the direct path once there is one).
 # Resumable: only files the PC doesn't have at the same size are sent, so after a drop (the Mac slept, Wi-Fi
 # changed) running it again picks up where it left off; it retries on its own a few times and keeps the Mac awake
-# while it runs. The import is safe to repeat (files already imported are skipped).
+# while it runs. The import is safe to repeat (files already imported are skipped). "run" starts on the PC detached
+# and is watched through its log, so a dropped connection doesn't stop it (the watch reconnects).
 # PC_DIR overrides where the project lives on the PC.
 set -euo pipefail
 
-folder=${1:?usage: send_to_pc.sh <folder> [import|thumbs]}
-kind=${2:-import}
+folder=${1:?usage: send_to_pc.sh <folder> [run|import|thumbs]}
+kind=${2:-run}
 [[ -f "$folder/manifest.json" ]] || { echo "no manifest.json in $folder"; exit 1; }
 PC_DIR=${PC_DIR:-C:/Users/Admin/Documents/events-tracker}
 TS=/Applications/Tailscale.app/Contents/MacOS/Tailscale; [[ -x $TS ]] || TS=$(command -v tailscale)
@@ -59,5 +62,24 @@ for round in {1..8}; do
 done
 todo=("${(@f)$(missing)}"); todo=(${todo:#})
 (( ${#todo} == 0 )) || { echo "${#todo} file(s) still missing after 8 rounds: run this again"; exit 1; }
-echo "copied in $(( $(date +%s) - start )) s; importing on the PC..."
-ssh "${SSH_OPTS[@]}" minipc "cd /d ${PC_DIR//\//\\} && .venv\\Scripts\\python -m tracker.clips $kind data\\archive\\incoming\\$name"
+echo "copied in $(( $(date +%s) - start )) s"
+pc="cd /d ${PC_DIR//\//\\} && .venv\\Scripts\\python"
+if [[ $kind != run ]]; then
+  echo "importing on the PC..."
+  ssh "${SSH_OPTS[@]}" minipc "$pc -m tracker.clips $kind data\\archive\\incoming\\$name"
+  exit
+fi
+echo "starting the batch on the PC (import, song ID, Gemini, lines, pre-cuts); this can take an hour or more..."
+ssh "${SSH_OPTS[@]}" minipc "$pc -m tracker.clip_batch start data\\archive\\incoming\\$name"
+shown=0
+while true; do
+  sleep 30
+  log=$(ssh "${SSH_OPTS[@]}" -o ConnectTimeout=20 minipc "type ${remote_win}.log" 2>/dev/null | tr -d '\r') || continue
+  lines=("${(@f)log}"); lines=(${lines:#})
+  for l in "${(@)lines[$((shown + 1)),-1]}"; do [[ $l == DONE* ]] || echo "  $l"; done
+  shown=${#lines}
+  case ${lines[-1]:-} in
+    DONE*) print -r -- "${lines[-1]#DONE }" > "$folder.result.json"; echo "done on the PC (result: $folder.result.json)"; exit 0 ;;
+    FAILED*) echo "${lines[-1]}"; echo "fix that, then run this again (it resumes)"; exit 1 ;;
+  esac
+done
