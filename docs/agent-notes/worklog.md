@@ -408,3 +408,22 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   limit, not SSH or the disks (Mac uplink 43 Mbps, PC downlink 84 Mbps). NordVPN is installed on the PC but isn't
   the default route. `scripts/mac/send_to_pc.sh` pings until the path is direct, then copies and imports.
 
+- Song box autofill: that night's setlist first, then Deezer (keyless; its `artist:"..."` filter returns nothing,
+  so the artist's name goes in the query and results are filtered by artist). Picking a song by an act on the bill
+  says who's in the clip. "(feat. ...)" stripped from titles.
+
+## 2026-12-17
+
+- Batch 2: 100 videos (114 files with edits) from the 11 confirmed nights, 13 GB. Copy dropped once when the Mac
+  slept: `send_to_pc.sh` is now resumable (sends only files the PC lacks at the same size), keeps the Mac awake and
+  retries. Direct Tailscale reached 42 Mbps (the Mac's uplink), the relay about 11 Mbps; after sleep it can stay
+  relayed for a while. Song ID: 102 suggested (Shazam 72, ACRCloud 60, about 300 trial requests). Gemini: 112 of
+  114 analysed for $1.60 (2 kept returning ranges past the end of the video: they keep local moments), clip lines
+  $0.68. Paid total $2.87; cap raised to $5 in the PC's .env.
+- One-command batches: `scripts/mac/batch.sh [N]` (Terminal) → `tracker.clip_batch pick` on the PC → export →
+  `send_to_pc.sh` → `clip_batch start` (detached on the PC: an SSH drop mid-import otherwise loses the output, and
+  this morning SSH dropped repeatedly) → the Mac's copy deleted when every file is in. Batch copies on the PC are
+  deleted only when the media folder has the same file (checksum on record, size on disk).
+- Disk: pre-cutting every moment (including ones a later Gemini analysis replaced) took 16.9 GB, more than the
+  sources (14.9 GB). Pre-cuts are now only for the moments cards show, and `clip_batch tidy` (also run after each
+  batch) deletes replaced cuts older than 2 days: freed 12 GB. PC 24 GB free, Mac 43 GB.
