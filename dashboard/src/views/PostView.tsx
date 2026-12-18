@@ -149,6 +149,10 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
   const box = useRef<HTMLDivElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const viewed = useRef(false)
+  const activeRef = useRef(active)
+  activeRef.current = active
+  const onActiveRef = useRef(onActive)
+  onActiveRef.current = onActive
 
   useEffect(() => { localStorage.setItem(STORE + c.moment_id, JSON.stringify(e)) }, [c.moment_id, e])
 
@@ -157,24 +161,44 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
     const el = box.current
     if (!el) return
     // active = the card crossing the middle of the screen (a card can be taller than a phone screen)
-    const io = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) onActive() },
-                                        { rootMargin: '-45% 0px -45% 0px', threshold: 0 })
+    // only once it settles there, so flicking past a card doesn't start it
+    let timer = 0
+    const io = new IntersectionObserver(([entry]) => {
+      window.clearTimeout(timer)
+      if (entry.isIntersecting) timer = window.setTimeout(() => onActiveRef.current(), 200)
+    }, { rootMargin: '-45% 0px -45% 0px', threshold: 0 })
     io.observe(el)
-    return () => io.disconnect()
-  }, [onActive])
+    return () => { window.clearTimeout(timer); io.disconnect() }
+  }, [])
+  // the video itself off screen (scrolled past a tall card): stop it; back on screen and still the card: resume
   useEffect(() => {
     const v = video.current
     if (!v) return
-    if (!active) { v.pause(); return }
+    const io = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) v.pause()
+      else if (activeRef.current && v.paused && v.src) v.play().catch(() => {})
+    }, { threshold: 0.25 })
+    io.observe(v)
+    return () => io.disconnect()
+  }, [])
+  useEffect(() => {
+    const v = video.current
+    if (!v) return
+    if (!active) { v.pause(); v.muted = true; return }
     v.muted = !sound
     if (!full && (v.currentTime < e.start / 1000 || v.currentTime >= e.end / 1000)) v.currentTime = e.start / 1000
-    v.play().catch(() => { v.muted = true; setSound(false); v.play().catch(() => {}) })
+    v.play().catch((err: DOMException) => {
+      // paused before it started (you scrolled on): leave it paused. Only a refusal to play with sound retries muted.
+      if (!activeRef.current || err?.name !== 'NotAllowedError') return
+      v.muted = true; setSound(false); v.play().catch(() => {})
+    })
     if (!viewed.current) {
       viewed.current = true
       api.clipAction(c.moment_id, { action: 'viewed', request_key: key() }).catch(() => {})
     }
   }, [active]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (video.current) video.current.muted = !sound }, [sound])
+  // sound is shared across cards, but only the card in view is ever unmuted
+  useEffect(() => { if (video.current) video.current.muted = !(sound && active) }, [sound, active])
 
   const onTime = () => {
     const v = video.current
