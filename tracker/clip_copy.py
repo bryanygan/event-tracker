@@ -74,13 +74,34 @@ def overlays(f: dict) -> list[dict]:
         if f.get("long"):
             add("couldnt_stop", "relatable", f"i couldn't stop filming during this one")
         if f.get("song"):  # only ever a song you confirmed on the card
-            s = f["song"]
-            add("song_live", "facts", f"{a} performing {s} live")
+            s, sa, rel = f["song"], f.get("song_artist"), f.get("song_relation")
+            if sa and rel == "cover":  # someone else's song: you said how it's in this clip
+                add("cover", "facts", f"{a} covering {s} by {sa}")
+                add("cover_did", "fan", f"{a} doing {sa}'s {s} live")
+                add("cover_year", "nostalgic", f"{a} covering {s} in {y}")
+            elif sa and rel == "guest":
+                add("guest_song", "facts", f"{sa} came out during {a}'s set for {s}")
+                add("guest_song_year", "fan", f"{a} brought out {sa} for {s} in {y}")
+                add("guest_song_sound", "understated", f"{a} & {sa}, {s}. sound on")
+            elif sa and rel == "feature":
+                add("feature", "facts", f"{a} doing their verse on {s} live")
+                add("feature_of", "fan", f"{a}'s part on {sa}'s {s}, live in {y}")
+            else:
+                add("song_live", "facts", f"{a} performing {s} live")
+                add("song_heard", "fan", f"if you've only heard {s} on headphones, this is it live")
             add("song_year", "nostalgic", f"{s} live, {y}")
-            add("song_heard", "fan", f"if you've only heard {s} on headphones, this is it live")
             add("song_sound_on", "understated", f"{s}. sound on")
             if v:
                 add("song_venue", "facts", f"{s} at {v}")
+        if f.get("with"):  # more than one artist in the clip (you added them)
+            w = " & ".join(f["with"])
+            guests = [g for g in f.get("guests") or [] if g != f.get("song_artist")]
+            if guests:
+                g = " & ".join(guests)
+                add("brought_out", "fan", f"when {a} brought out {g}")
+                add("brought_out_year", "nostalgic", f"{a} bringing out {g} in {y}")
+            add("same_stage", "facts", f"{a} & {w} on the same stage, {y}")
+            add("with_sound_on", "understated", f"{a} x {w}. sound on")
         if f.get("upcoming"):
             add("debating", "fan", f"if you're debating tickets for {a}, this is what it looked like in {y}")
             add("coming_back", "fan", f"{a} is coming back to philly. here's {y}")
@@ -121,9 +142,20 @@ def descriptions(f: dict) -> list[str]:
         if v:
             out.append(f"{a} at {v} 🎶")
         if f.get("song"):
-            out.insert(0, f"{a} - {f['song']} (live{' at ' + v if v else ''}, {y})")
+            s, sa, rel, at = f["song"], f.get("song_artist"), f.get("song_relation"), f" at {v}" if v else ""
+            if sa and rel == "cover":
+                out.insert(0, f"{a} - {s} ({sa} cover) (live{at}, {y})")
+            elif sa and rel == "guest":
+                out.insert(0, f"{a} & {sa} - {s} (live{at}, {y})")
+            elif sa and rel == "feature":
+                out.insert(0, f"{a} - their verse on {sa}'s {s} (live{at}, {y})")
+            else:
+                out.insert(0, f"{a} - {s} (live{at}, {y})")
             if philly:
-                out.append(f"{a} performing {f['song']} in philly")
+                out.append(f"{a} performing {s} in philly")
+        if f.get("with"):
+            w = " & ".join(f["with"])
+            out.append(f"{a} & {w}{' at ' + v if v else ''}, {when or y}")
         if f.get("long"):
             out.append(f"couldn't put my phone down during this {a} song")
         if f.get("role") == "opener" and f.get("headliners"):

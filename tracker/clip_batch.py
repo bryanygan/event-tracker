@@ -15,6 +15,7 @@ import argparse
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import traceback
@@ -118,9 +119,30 @@ def write_lines(conn, ids: list[int]) -> dict:
     return out
 
 
+class NoRoom(RuntimeError):
+    pass
+
+
+def room(conn, folder: Path, say=print) -> None:
+    """Enough free space on the media drive to copy this batch in (plus ARCHIVE_FREE_MARGIN_GB)? If not, tidy the
+    cut cache down to nothing old first; still not: stop before copying anything, saying how much is needed."""
+    need = sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()) + config.ARCHIVE_FREE_MARGIN_GB * 1e9
+    clips.root().mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(clips.root()).free
+    if free >= need:
+        return
+    tidied = clips.prune_exports(conn, keep_days=0, max_gb=0)
+    say(f"low on space: cleared {tidied['freed_gb']} GB of cached cuts")
+    free = shutil.disk_usage(clips.root()).free
+    if free < need:
+        raise NoRoom(f"not enough space on the PC: this batch needs {need / 1e9:.1f} GB free (with a "
+                     f"{config.ARCHIVE_FREE_MARGIN_GB:.0f} GB margin), there's {free / 1e9:.1f} GB")
+
+
 def run(conn, folder: Path | str, say=print) -> dict:
     folder = Path(folder)
-    say("importing (song ID and pre-cuts included)...")
+    room(conn, folder, say)
+    say("importing (song ID included)...")
     imp = clips.import_folder(conn, folder)
     say(f"imported: {len(imp['added'])} new, {imp['unchanged']} already in, {len(imp['failed'])} failed;"
         f" songs {json.dumps(imp['songs'])}")
@@ -133,7 +155,6 @@ def run(conn, folder: Path | str, say=print) -> dict:
         say("writing clip lines...")
         result["lines"] = write_lines(conn, ids)
         say(f"lines: {json.dumps(result['lines'])}")
-        result["pre_cut"] = clips.prerender(conn, ids)  # Gemini's moments, so Save video is instant on them too
     else:
         say("GEMINI_API_KEY isn't set: local moments only")
     result["spent_total_usd"] = round(analysis.spent(conn), 4)
@@ -207,8 +228,8 @@ def main(argv=None) -> None:
             result = run(conn, folder, say) if args.cmd == "run" else {"prune": prune(conn, folder)}
         say("DONE " + json.dumps(result))
     except Exception as exc:  # the Mac is watching the log: say why, then fail
-        say("FAILED " + "".join(traceback.format_exception_only(exc)).strip())
         log.error(traceback.format_exc())
+        say("FAILED " + "".join(traceback.format_exception_only(exc)).strip())  # last: the watcher reads the last line
         sys.exit(1)
 
 

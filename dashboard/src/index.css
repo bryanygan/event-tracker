@@ -292,13 +292,43 @@ table.bill button.copy { margin-right: 3px; }
 .small { font-size: 0.85rem; }
 .range { margin: 10px 0; }
 .range-times { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
-.range-bar { position: relative; height: 10px; background: var(--line); border-radius: 5px; margin: 6px 0; }
-.range-sel { position: absolute; top: 0; bottom: 0; background: var(--accent); border-radius: 5px; opacity: 0.8; }
-.range-head { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); }
-.range label { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--muted); }
-.range input[type=range] { flex: 1; min-height: 32px; }
-.nudges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.nudges button { padding: 6px 10px; font-size: 0.85rem; }
+.range-times { align-items: center; gap: 10px; }
+.range-times span { flex: 1; }
+.play-btn { width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: var(--accent-text); border: 0; font-size: 1rem; flex: none; }
+/* the trim timeline (ClipTimeline.tsx): the whole 56px-tall track is the touch target, the page doesn't scroll
+   while a finger drags on it, and nothing on it can be text-selected or long-pressed (iOS callout) */
+.timeline { margin: 8px 0 2px; }
+.tl-track { position: relative; height: 56px; touch-action: none; user-select: none; -webkit-user-select: none;
+            -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; cursor: pointer; }
+.tl-rail { position: absolute; left: 0; right: 0; top: 22px; height: 12px; background: var(--line); border-radius: 6px; }
+.tl-sel { position: absolute; top: 18px; height: 20px; background: var(--accent); opacity: 0.35; border-radius: 4px; }
+.tl-handle { position: absolute; top: 10px; width: 14px; height: 36px; margin-left: -7px; border-radius: 5px;
+             background: var(--accent); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); transition: transform 0.08s; }
+.tl-handle::after { content: ""; position: absolute; left: 6px; top: 10px; width: 2px; height: 16px; background: var(--accent-text); opacity: 0.7; border-radius: 1px; }
+.tl-handle.on { transform: scale(1.15); }
+.tl-head { position: absolute; top: 2px; bottom: 2px; width: 3px; margin-left: -1.5px; background: var(--text); border-radius: 2px; pointer-events: none; }
+.tl-head::before { content: ""; position: absolute; top: -2px; left: -6px; width: 15px; height: 15px; border-radius: 50%; background: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); }
+.tl-head.on::before { transform: scale(1.3); }
+.tl-track.dragging .tl-head { transition: none; }
+.tl-scale { display: grid; grid-template-columns: auto 1fr auto auto; gap: 8px; align-items: center; font-variant-numeric: tabular-nums; }
+.tl-scale .tl-now { text-align: center; color: var(--text); font-weight: 600; }
+.tl-scale .link { padding: 6px 0; }
+.nudges { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 6px; }
+.nudges button { padding: 6px 4px; font-size: 0.85rem; min-height: 44px; }
+.range-links { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.range-links .link { padding: 8px 0; }
+.dice { background: none; border: 0; padding: 4px 8px; margin-left: 4px; font-size: 1rem; line-height: 1; cursor: pointer; vertical-align: middle; }
+.dice:active { transform: rotate(90deg) scale(0.9); }
+.with-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.save-progress { margin: 10px 0 0; }
+.save-label { display: flex; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
+.save-progress .bar { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin: 6px 0 4px; }
+.save-progress .fill { height: 100%; background: var(--accent); border-radius: 4px; transition: width 0.3s linear; }
+.save-progress .fill.waiting { opacity: 0.35; animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.15; } }
+.save-progress .steps { display: flex; justify-content: space-between; }
+.save-progress .steps .on { color: var(--text); font-weight: 600; }
+.save-progress .steps .done { color: var(--accent); }
 .copy-line { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; margin: 8px 0; }
 .copy-line .label { grid-column: 1 / -1; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .copy-line p { margin: 0; }
@@ -327,7 +357,7 @@ table.bill button.copy { margin-right: 3px; }
 .chip.pending { background: var(--accent); color: var(--accent-text); opacity: 0.75; }
 .chip:disabled:not(.pending) { opacity: 0.5; }
 .add-song { display: flex; gap: 6px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
-.add-song input { flex: 1; min-width: 160px; min-height: 36px; font-size: 1rem; }
+.add-song input { flex: 1; min-width: 160px; min-height: 44px; font-size: 16px; } /* 16px: no zoom-on-focus on iOS */
 .song-suggestions { list-style: none; margin: 0 0 8px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); max-height: 260px; overflow-y: auto; }
 .song-suggestions li + li { border-top: 1px solid var(--line); }
 .song-suggestions li.muted { padding: 10px 12px; }

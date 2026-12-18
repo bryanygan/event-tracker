@@ -550,6 +550,10 @@ ARCHIVE_MEDIA_DIR = Path(os.getenv("ARCHIVE_MEDIA_DIR", ARCHIVE_DIR / "media")) 
 FFMPEG = os.getenv("FFMPEG", "ffmpeg")
 FFPROBE = os.getenv("FFPROBE", "ffprobe")
 ARCHIVE_FFMPEG_TIMEOUT = 300           # seconds before a preview or export is given up on
+# Cut clips are a cache (re-cut on demand in seconds, with a progress bar): kept up to this size, oldest go first.
+# They're cut at the source's bitrate, so a batch's worth of pre-cuts was 7-11 GB and filled the mini PC.
+ARCHIVE_EXPORT_CACHE_GB = float(os.getenv("ARCHIVE_EXPORT_CACHE_GB", "3"))
+ARCHIVE_FREE_MARGIN_GB = 3.0           # an import leaves at least this much free on the media drive
 ARCHIVE_PREVIEW_SHORT_SIDE = 540       # preview width for portrait footage (height for landscape)
 ARCHIVE_PICKS_PER_BATCH = 8            # cards a day (5-10); fewer if there aren't that many worth posting
 ARCHIVE_SKIP_DAYS = 7                  # a skipped moment stays out of picks this long

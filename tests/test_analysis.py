@@ -360,11 +360,69 @@ def test_song_box_suggests_the_setlist_then_the_artists_songs_and_a_pick_names_t
     # picking a suggestion by an act on the bill says who's in the clip
     card = clips.name_song(conn, card["moment_id"], "Paper Lanterns", artist="Moth Parade")
     assert card["facts"]["artist"] == "Moth Parade" and card["song"]["title"] == "Paper Lanterns"
-    # artist known: their setlist (none for Moth Parade), their top songs before you type, only their songs after
+    # artist known: their setlist (none for Moth Parade), their top songs before you type; once you type, their
+    # songs first, then anyone's (a cover, a feature, a guest's song), flagged so the card asks how it's in the clip
     asked.clear()
     assert [f["title"] for f in clips.song_search(conn, card["moment_id"], "")] == ["Paper Lanterns"]
     assert asked == [("top", "Moth Parade")]
-    assert [f["artist"] for f in clips.song_search(conn, card["moment_id"], "pap")] == ["Moth Parade"]
+    found = clips.song_search(conn, card["moment_id"], "pap")
+    assert [(f["artist"], f["other"]) for f in found] == [("Moth Parade", False), ("Someone Else", True)]
+
+
+def test_someone_elses_song_says_how_it_is_in_the_clip_and_a_guest_joins_the_clip(conn, tmp_path):
+    src = make_video(tmp_path / "v.mov", 9)
+    archive.ingest(conn, [item("v", "2024-05-01T21:30:00-04:00", 9)])
+    sid = conn.execute("SELECT id FROM shows").fetchone()["id"]
+    archive.confirm(conn, sid, artists=["Velvet Static", "Moth Parade"], venue="Union Transfer")
+    clips.add(conn, "v", src)
+    [card] = clips.picks(conn, DAY)["cards"]
+    mid = card["moment_id"]
+    clips.assign_act(conn, mid, "Velvet Static", rewrite=False)
+
+    card = clips.name_song(conn, mid, "Paper Moon", artist="Someone Else", rewrite=False)  # no relation: a cover
+    assert card["song"]["relation"] == "cover" and card["facts"]["song_artist"] == "Someone Else"
+    assert "Velvet Static covering Paper Moon by Someone Else" in [o["text"] for o in card["overlays"]]
+    assert any(d.startswith("Velvet Static - Paper Moon (Someone Else cover)") for d in card["descriptions"])
+
+    card = clips.name_song(conn, mid, "Paper Moon", artist="Someone Else", relation="guest", rewrite=False)
+    assert card["facts"]["with"] == ["Someone Else"] and card["facts"]["guests"] == ["Someone Else"]
+    assert "Someone Else came out during Velvet Static's set for Paper Moon" in [o["text"] for o in card["overlays"]]
+    assert any(d.startswith("Velvet Static & Someone Else - Paper Moon") for d in card["descriptions"])
+
+    card = clips.name_song(conn, mid, "Glass Hour", artist="Velvet Static", rewrite=False)  # their own: no relation
+    assert card["song"]["relation"] is None and "song_artist" not in card["facts"]
+    with pytest.raises(ValueError):
+        clips.name_song(conn, mid, "X", artist="Someone Else", relation="remix", rewrite=False)
+
+
+def test_a_clip_can_have_more_than_one_artist(conn, tmp_path, monkeypatch):
+    from tracker import songid
+    src = make_video(tmp_path / "v.mov", 9)
+    archive.ingest(conn, [item("v", "2024-05-01T21:30:00-04:00", 9)])
+    sid = conn.execute("SELECT id FROM shows").fetchone()["id"]
+    archive.confirm(conn, sid, artists=["Velvet Static", "Moth Parade"], venue="Union Transfer")
+    clips.add(conn, "v", src)
+    [card] = clips.picks(conn, DAY)["cards"]
+    mid = card["moment_id"]
+    clips.assign_act(conn, mid, "Velvet Static", rewrite=False)
+    monkeypatch.setattr(songid, "_remote", lambda kind, arg: ["Moth Parade", "Lumen Kid"] if kind == "artists" else [])
+
+    # the night's other acts first (not the clip's own act), then Deezer, deduped
+    assert clips.artist_search(conn, mid, "") == [{"artist": "Moth Parade", "source": "bill"}]
+    assert [a["artist"] for a in clips.artist_search(conn, mid, "lu")] == ["Moth Parade", "Lumen Kid"]
+
+    card = clips.add_artist(conn, mid, "moth parade", rewrite=False)  # the bill's spelling
+    card = clips.add_artist(conn, mid, "Lumen Kid", role="guest", rewrite=False)
+    assert card["facts"]["artist"] == "Velvet Static" and card["facts"]["with"] == ["Moth Parade", "Lumen Kid"]
+    texts = [o["text"] for o in card["overlays"]]
+    assert "when Velvet Static brought out Lumen Kid" in texts
+    assert "Velvet Static & Moth Parade & Lumen Kid on the same stage, 2024" in texts
+    assert clips.artist_search(conn, mid, "") == []  # everyone on the bill is in it already
+
+    card = clips.remove_artist(conn, mid, "Lumen Kid", rewrite=False)
+    assert card["facts"]["with"] == ["Moth Parade"] and "guests" not in card["facts"]
+    with pytest.raises(ValueError):
+        clips.add_artist(conn, mid, "  ", rewrite=False)
 
 
 def test_import_runs_shazam_then_acrcloud_only_on_its_misses(conn, monkeypatch):

@@ -27,10 +27,16 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
+import time
+import uuid as uuidlib
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+import requests
 
 from . import archive_ideas as ai, clip_copy, config, db, listening
 from .store import now_iso
@@ -81,6 +87,40 @@ def _run(args: list[str], timeout: float | None = None) -> subprocess.CompletedP
         log.warning("%s failed: %s", Path(args[0]).name, out.stderr.decode(errors="replace")[-800:])
         raise MediaError("the video couldn't be read" if args[0] == config.FFPROBE else "ffmpeg failed")
     return out
+
+
+def _ffmpeg(args: list[str], seconds: float, progress=None) -> None:
+    """ffmpeg, telling progress(share done, 0-1) as it goes when given one (the card's progress bar)."""
+    if progress is None:
+        _run(args)
+        return
+    args = [args[0], "-progress", "pipe:1", "-nostats", *args[1:]]
+    with tempfile.TemporaryFile() as err:
+        try:
+            p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=err)
+        except FileNotFoundError:
+            raise MediaError(f"{Path(args[0]).name} isn't installed (set FFMPEG / FFPROBE in .env)")
+        timed_out = threading.Event()
+
+        def stop() -> None:
+            timed_out.set()
+            p.kill()
+        timer = threading.Timer(config.ARCHIVE_FFMPEG_TIMEOUT, stop)
+        timer.start()
+        try:
+            for line in p.stdout:
+                k, _, v = line.decode(errors="replace").strip().partition("=")
+                if k in ("out_time_us", "out_time_ms") and v.isdigit():  # both are microseconds
+                    progress(min(1.0, int(v) / 1e6 / max(seconds, 0.1)))
+            p.wait()
+        finally:
+            timer.cancel()
+        if timed_out.is_set():
+            raise MediaError("took too long")
+        if p.returncode:
+            err.seek(0)
+            log.warning("ffmpeg failed: %s", err.read().decode(errors="replace")[-800:])
+            raise MediaError("ffmpeg failed")
 
 
 def probe(path: Path) -> dict:
@@ -268,6 +308,13 @@ def _clip_facts(conn, uuid: str) -> dict:
     act = next((a for a in acts if a["position"] == m["act_position"]), None)
     if act is None and len(acts) == 1:
         act = acts[0]
+    extra = [dict(r) for r in conn.execute("SELECT artist, role FROM media_artists WHERE uuid=? ORDER BY added_at, rowid",
+                                           (uuid,))]
+    if act is not None:
+        extra = [x for x in extra if listening.artist_key(x["artist"]) != listening.artist_key(act["artist"])]
+    if extra:  # the others you said are in this clip
+        f["with"] = [x["artist"] for x in extra]
+        f["guests"] = [x["artist"] for x in extra if x["role"] == "guest"] or None
     if act is None:
         return f
     f["artist_source"] = "you" if m["act_artist"] else "split" if len(acts) > 1 else "only act"
@@ -477,6 +524,8 @@ def _card(conn, moment_id: int) -> dict | None:
     if song and song["status"] == "confirmed" and f.get("artist") and \
             listening.artist_key(song["act"] or "") == listening.artist_key(f["artist"]):
         f = {**f, "song": song["title"]}  # named only once you confirmed it, and only for that act's clip
+        if song.get("relation") and song["artist"]:  # someone else's song: whose, and how it's in the clip
+            f.update(song_artist=song["artist"], song_relation=song["relation"])
     copy = _copy(conn, f, seed=r["id"], duration_ms=r["duration_ms"])
     from . import clip_writer  # lines written from what happens in this clip: extra, listed first
     written = clip_writer.cached(conn, r["id"], f) if r["origin"] == "gemini" else None
@@ -495,9 +544,10 @@ def _card(conn, moment_id: int) -> dict | None:
         "duration_ms": r["duration_ms"], "start_ms": r["start_ms"], "end_ms": r["end_ms"],
         "analyzed": r["origin"] != "whole", "reason": r["reason"], "evidence": r["evidence"],
         "stale": r["fingerprint"] != r["rfp"],
-        "facts": {k: f.get(k) for k in ("artist", "venue", "year", "role", "headliners", "bill", "artist_source", "song")
+        "facts": {k: f.get(k) for k in ("artist", "venue", "year", "role", "headliners", "bill", "artist_source", "song",
+                                        "song_artist", "song_relation", "with", "guests")
                   if f.get(k)},
-        "song": song and {k: song[k] for k in ("title", "act", "on_setlist", "status", "provider")},
+        "song": song and {k: song.get(k) for k in ("title", "artist", "act", "on_setlist", "status", "provider", "relation")},
         "setlist": songid.setlist_for(conn, r["uuid"]) if f.get("bill") else [],  # suggestions when you type one
         "hdr": bool(r["hdr"]), "has_audio": bool(r["has_audio"]),
         "alternatives": others_r,
@@ -611,14 +661,15 @@ def undo(conn, action_id: int) -> dict:
     return dict(conn.execute("SELECT * FROM clip_actions WHERE id=?", (action_id,)).fetchone())
 
 
-def name_song(conn, moment_id: int, title: str, rewrite: bool = True, artist: str | None = None) -> dict:
-    """You type the song (none detected, or the suggestion was wrong), or pick a suggestion (with its artist).
-    Returns the updated card."""
+def name_song(conn, moment_id: int, title: str, rewrite: bool = True, artist: str | None = None,
+              relation: str | None = None) -> dict:
+    """You type the song (none detected, or the suggestion was wrong), or pick a suggestion (with its artist; for
+    someone else's song, how it's in the clip: cover, feature or guest). Returns the updated card."""
     from . import songid
     row = conn.execute("SELECT rendition_id FROM moments WHERE id=?", (moment_id,)).fetchone()
     if row is None:
         raise LookupError("no such moment")
-    songid.set_song(conn, row["rendition_id"], title, artist)
+    songid.set_song(conn, row["rendition_id"], title, artist, relation)
     if rewrite:
         _rewrite(conn, moment_id)
     return _card(conn, moment_id)
@@ -687,11 +738,78 @@ def assign_act(conn, moment_id: int, artist: str | None, rewrite: bool = True) -
     return _card(conn, moment_id)
 
 
+def _moment_media(conn, moment_id: int):
+    r = conn.execute("""SELECT r.uuid, m.show_id, s.status FROM moments mo JOIN renditions r ON r.id = mo.rendition_id
+                        JOIN media m ON m.uuid = r.uuid LEFT JOIN shows s ON s.id = m.show_id WHERE mo.id=?""",
+                     (moment_id,)).fetchone()
+    if r is None:
+        raise LookupError("no such moment")
+    if r["status"] != "confirmed":
+        raise ValueError("confirm this night in My shows first")
+    return r
+
+
+def add_artist(conn, moment_id: int, artist: str, role: str | None = None, rewrite: bool = True) -> dict:
+    """Another artist in this clip besides its act: one of the night's other acts, or anyone (a guest brought out).
+    role "guest" says they came out; otherwise they're just "with". Returns the card."""
+    artist = " ".join((artist or "").split())[:120]
+    if not artist:
+        raise ValueError("type the artist's name")
+    if role not in (None, "guest"):
+        raise ValueError("role is guest or empty")
+    r = _moment_media(conn, moment_id)
+    hit = conn.execute("SELECT artist FROM show_acts WHERE show_id=?", (r["show_id"],)).fetchall()
+    artist = next((a["artist"] for a in hit if listening.artist_key(a["artist"]) == listening.artist_key(artist)),
+                  artist)  # the bill's spelling when it's one of the night's acts
+    conn.execute("""INSERT INTO media_artists (uuid, artist, role, added_at) VALUES (?,?,?,?)
+                    ON CONFLICT (uuid, artist) DO UPDATE SET role=excluded.role""",
+                 (r["uuid"], artist, role, now_iso()))
+    conn.commit()
+    if rewrite:
+        _rewrite(conn, moment_id)
+    return _card(conn, moment_id)
+
+
+def remove_artist(conn, moment_id: int, artist: str, rewrite: bool = True) -> dict:
+    r = _moment_media(conn, moment_id)
+    conn.execute("DELETE FROM media_artists WHERE uuid=? AND artist=?", (r["uuid"], artist))
+    conn.commit()
+    if rewrite:
+        _rewrite(conn, moment_id)
+    return _card(conn, moment_id)
+
+
+def artist_search(conn, moment_id: int, q: str, limit: int = 8) -> list[dict]:
+    """Suggestions for "+ add an artist": the night's other acts first, then Deezer. [{artist, source: bill|search}]"""
+    from . import songid
+    r = _moment_media(conn, moment_id)
+    q = " ".join((q or "").split())[:80]
+    want = listening.artist_key(q)
+    f = _clip_facts(conn, r["uuid"])
+    have = {listening.artist_key(a) for a in [f.get("artist") or "", *(f.get("with") or [])]}
+    out = [{"artist": a, "source": "bill"} for a in f.get("bill") or []
+           if listening.artist_key(a) not in have and (not want or want in listening.artist_key(a))]
+    if len(want) >= 2:
+        try:
+            out += [{"artist": a, "source": "search"} for a in songid._remote("artists", q)]
+        except requests.RequestException as exc:
+            log.info("artist search failed for %r: %s", q, exc)
+    seen, result = set(have), []
+    for item in out:
+        k = listening.artist_key(item["artist"])
+        if k and k not in seen:
+            seen.add(k)
+            result.append(item)
+    return result[:limit]
+
+
 # --- export ------------------------------------------------------------------------------------------------------
 
-def export(conn, moment_id: int, start_ms: int | None = None, end_ms: int | None = None, *, record: bool = True) -> dict:
+def export(conn, moment_id: int, start_ms: int | None = None, end_ms: int | None = None, *, record: bool = True,
+           progress=None) -> dict:
     """The clean clip for this range, cut from the full-quality file. Made once per range, then reused.
-    Accurate start (re-encoded, not keyframe-snapped), original sound and size, no metadata, no overlay."""
+    Accurate start (re-encoded, not keyframe-snapped), original sound and size, no metadata, no overlay.
+    progress(0-1), if given, hears how far the cut is."""
     r, s, e = _range(conn, moment_id, start_ms, end_ms)
     rend = conn.execute("SELECT * FROM renditions WHERE id=?", (r["rid"],)).fetchone()
     done = conn.execute("SELECT * FROM clip_exports WHERE rendition_id=? AND start_ms=? AND end_ms=?",
@@ -703,19 +821,21 @@ def export(conn, moment_id: int, start_ms: int | None = None, end_ms: int | None
         rel = f"exports/{rend['fingerprint'][:20]}_{s}_{e}.mp4"
         audio = ["-c:a", "aac", "-b:a", "192k"] if rend["has_audio"] else ["-an"]
 
+        seconds = (e - s) / 1000
+
         def cut(video):
-            _atomic(root() / rel, lambda tmp: _run([
+            _atomic(root() / rel, lambda tmp: _ffmpeg([
                 config.FFMPEG, "-nostdin", "-y", "-ss", f"{s / 1000:.3f}", "-i", str(source), "-t", f"{(e - s) / 1000:.3f}",
                 "-map", "0:v:0", *(["-map", "0:a:0"] if rend["has_audio"] else []), *video, *audio,
-                "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", str(tmp)]))
+                "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", str(tmp)], seconds, progress))
 
         whole = s == 0 and e == rend["duration_ms"]
         if whole:  # the whole recording: the original's own streams, untouched (first audio track only)
-            _atomic(root() / rel, lambda tmp: _run([
+            _atomic(root() / rel, lambda tmp: _ffmpeg([
                 config.FFMPEG, "-nostdin", "-y", "-i", str(source), "-map", "0:v:0",
                 *(["-map", "0:a:0"] if rend["has_audio"] else []), "-c", "copy",
                 *(["-tag:v", "hvc1"] if _codec(source) == "hevc" else []),
-                "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", str(tmp)]))
+                "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", str(tmp)], seconds, progress))
         hardware, software = _encoders(bool(rend["hdr"]), _mbps(source, rend["duration_ms"]))
         if whole:
             pass
@@ -740,6 +860,64 @@ def export(conn, moment_id: int, start_ms: int | None = None, end_ms: int | None
     conn.commit()
     return {"export_id": done["id"], "url": f"/api/archive/exports/{done['id']}", "bytes": done["bytes"],
             "seconds": round((e - s) / 1000, 1)}
+
+
+# Cuts the card asked for, run in the background so the card can show progress (POST, then poll). In memory: a
+# restart forgets them, and the card just asks again. One cut at a time: the mini PC's encoder is the bottleneck.
+_jobs: dict[str, dict] = {}
+_jobs_lock = threading.Lock()
+_cut_lock = threading.Lock()
+JOB_KEEP_SECONDS = 3600
+
+
+def _job_view(job: dict) -> dict:
+    return {k: job[k] for k in ("id", "state", "progress", "elapsed", "result", "error")} | {
+        "elapsed": round(time.monotonic() - job["t0"], 1)}
+
+
+def start_export(moment_id: int, start_ms: int | None = None, end_ms: int | None = None, *, connect=None) -> dict:
+    """Start cutting this range; poll export_job(id) for {state: waiting|cutting|done|failed, progress 0-1, result}.
+    connect: where the cut's own connection comes from (a test's database); a new one by default."""
+    job = {"id": uuidlib.uuid4().hex, "state": "waiting", "progress": 0.0, "elapsed": 0, "result": None,
+           "error": None, "t0": time.monotonic()}
+
+    def tick(p: float) -> None:
+        job["progress"] = round(p, 3)
+
+    def work() -> None:
+        try:
+            with _cut_lock:
+                conn = connect() if connect else db.connect()
+                try:
+                    job["state"] = "cutting"
+                    job["result"] = export(conn, moment_id, start_ms, end_ms, progress=tick)
+                    try:
+                        prune_exports(conn)
+                    except OSError as exc:
+                        log.warning("cut cache not tidied: %s", exc)
+                finally:
+                    if connect is None:
+                        conn.close()
+            job.update(progress=1.0, state="done")
+        except (MediaError, LookupError, ValueError) as exc:
+            job.update(state="failed", error=str(exc))
+        except Exception:  # noqa: BLE001 - the card shows it; the log has the rest
+            log.exception("cut failed")
+            job.update(state="failed", error="the cut failed")
+
+    with _jobs_lock:
+        old = [k for k, j in _jobs.items() if time.monotonic() - j["t0"] > JOB_KEEP_SECONDS]
+        for k in old:
+            _jobs.pop(k, None)
+        _jobs[job["id"]] = job
+    job["thread"] = threading.Thread(target=work, daemon=True, name=f"cut-{moment_id}")
+    job["thread"].start()
+    return _job_view(job)
+
+
+def export_job(job_id: str) -> dict | None:
+    job = _jobs.get(job_id)
+    return _job_view(job) if job else None
 
 
 def _codec(path: Path) -> str | None:
@@ -787,23 +965,43 @@ def prerender(conn, rendition_ids: list[int] | None = None) -> int:
     return made
 
 
-def prune_exports(conn, keep_days: float = 2) -> dict:
+def prune_exports(conn, keep_days: float = 2, max_gb: float | None = None) -> dict:
     """Exports are a cache (any range is cut again in seconds when asked). Delete the ones that aren't a current
-    moment's range (a later analysis replaced it, or you saved a custom range), unless made in the last keep_days."""
+    moment's range (a later analysis replaced it, or you saved a custom range), unless made in the last keep_days;
+    then, oldest first, whatever takes the rest over max_gb (ARCHIVE_EXPORT_CACHE_GB), sparing the last hour's."""
+    max_gb = config.ARCHIVE_EXPORT_CACHE_GB if max_gb is None else max_gb
     current = {(m["rendition_id"], m["start_ms"], m["end_ms"]) for m in _current_moments(conn)}
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=keep_days)).replace(microsecond=0).isoformat()
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=keep_days)).replace(microsecond=0).isoformat()
+    in_use = (now - timedelta(hours=1)).replace(microsecond=0).isoformat()
     removed, freed = 0, 0
-    for x in conn.execute("SELECT * FROM clip_exports").fetchall():
-        if (x["rendition_id"], x["start_ms"], x["end_ms"]) in current or x["created_at"] > cutoff:
-            continue
+
+    def drop(x) -> int:
         path = resolve(x["path"])
+        size = path.stat().st_size if path is not None else 0
         if path is not None:
-            freed += path.stat().st_size
             path.unlink()
         conn.execute("DELETE FROM clip_exports WHERE id=?", (x["id"],))
+        return size
+
+    kept = []
+    for x in conn.execute("SELECT * FROM clip_exports ORDER BY created_at, id").fetchall():
+        if (x["rendition_id"], x["start_ms"], x["end_ms"]) in current or x["created_at"] > cutoff:
+            kept.append(x)
+            continue
+        freed += drop(x)
+        removed += 1
+    total = sum(x["bytes"] or 0 for x in kept)
+    for x in kept:  # oldest first
+        if total <= max_gb * 1e9:
+            break
+        if x["created_at"] > in_use:
+            continue
+        total -= x["bytes"] or 0
+        freed += drop(x)
         removed += 1
     conn.commit()
-    return {"removed": removed, "freed_gb": round(freed / 1e9, 2)}
+    return {"removed": removed, "freed_gb": round(freed / 1e9, 2), "cache_gb": round(total / 1e9, 2)}
 
 
 def export_file(conn, export_id: int) -> tuple[Path, str] | None:

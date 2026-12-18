@@ -95,3 +95,37 @@ def test_only_current_moments_are_pre_cut_and_replaced_cuts_are_tidied(conn, tmp
     out = clips.prune_exports(conn)
     assert out["removed"] == 1 and not (clips.root() / old).exists()
     assert [tuple(r) for r in conn.execute("SELECT start_ms, end_ms FROM clip_exports")] == [(1000, 4000)]
+
+
+def test_the_cut_cache_stays_under_its_cap_oldest_first(conn, tmp_path):
+    archive.ingest(conn, [item("a", "2024-05-01T21:30:00-04:00", 6)])
+    clips.import_folder(conn, batch(tmp_path, ["a"]))
+    rid, fp = conn.execute("SELECT id, fingerprint FROM renditions").fetchone()
+    for i, (s, e) in enumerate([(0, 2000), (1000, 3000), (2000, 4000)]):  # current moments: kept by the first rule
+        conn.execute("""INSERT INTO moments (rendition_id, fingerprint, origin, start_ms, end_ms, reason, created_at)
+                        VALUES (?, ?, 'gemini', ?, ?, 'x', '2026-12-17T00:00:00+00:00')""", (rid, fp, s, e))
+    ids = [m for (m,) in conn.execute("SELECT id FROM moments WHERE origin='gemini' ORDER BY start_ms")]
+    for n, m in enumerate(ids):
+        clips.export(conn, m, record=False)
+        conn.execute("UPDATE clip_exports SET created_at=? WHERE id=(SELECT MAX(id) FROM clip_exports)",
+                     (f"2026-0{n + 1}-01T00:00:00+00:00",))
+    sizes = [b for (b,) in conn.execute("SELECT bytes FROM clip_exports ORDER BY created_at")]
+    out = clips.prune_exports(conn, max_gb=(sizes[1] + sizes[2]) / 1e9)
+    assert out["removed"] == 1
+    assert [s for (s,) in conn.execute("SELECT start_ms FROM clip_exports ORDER BY start_ms")] == [1000, 2000]
+    assert clips.prune_exports(conn, max_gb=0)["removed"] == 2
+
+
+def test_a_batch_stops_before_copying_when_the_pc_is_short_of_space(conn, tmp_path, monkeypatch):
+    import shutil
+    from collections import namedtuple
+    from tracker import clip_batch
+    archive.ingest(conn, [item("a", "2024-05-01T21:30:00-04:00", 6)])
+    folder = batch(tmp_path, ["a"])
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: usage(100, 100, 10_000_000))  # 10 MB free
+    said = []
+    with pytest.raises(clip_batch.NoRoom, match="needs 3.0 GB free"):
+        clip_batch.run(conn, folder, said.append)
+    assert conn.execute("SELECT COUNT(*) FROM renditions").fetchone()[0] == 0  # nothing copied
+    assert any("cleared" in s for s in said)

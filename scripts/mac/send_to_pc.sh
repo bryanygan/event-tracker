@@ -69,7 +69,7 @@ if [[ $kind != run ]]; then
   ssh "${SSH_OPTS[@]}" minipc "$pc -m tracker.clips $kind data\\archive\\incoming\\$name"
   exit
 fi
-echo "starting the batch on the PC (import, song ID, Gemini, lines, pre-cuts); this can take an hour or more..."
+echo "starting the batch on the PC (import, song ID, Gemini, lines); this can take an hour or more..."
 ssh "${SSH_OPTS[@]}" minipc "$pc -m tracker.clip_batch start data\\archive\\incoming\\$name"
 shown=0
 while true; do
@@ -78,8 +78,10 @@ while true; do
   lines=("${(@f)log}"); lines=(${lines:#})
   for l in "${(@)lines[$((shown + 1)),-1]}"; do [[ $l == DONE* ]] || echo "  $l"; done
   shown=${#lines}
+  # any FAILED line ends it (an older PC version wrote its traceback after it)
+  failed=${(M)lines:#FAILED*}
+  if [[ -n $failed ]]; then echo "${failed[1]}"; echo "fix that, then run this again (it resumes)"; exit 1; fi
   case ${lines[-1]:-} in
     DONE*) print -r -- "${lines[-1]#DONE }" > "$folder.result.json"; echo "done on the PC (result: $folder.result.json)"; exit 0 ;;
-    FAILED*) echo "${lines[-1]}"; echo "fix that, then run this again (it resumes)"; exit 1 ;;
   esac
 done

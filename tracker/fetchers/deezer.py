@@ -82,6 +82,11 @@ class DeezerClient:
         exact = [a for a in body.get("data", []) if a.get("name", "").casefold().strip() == target]
         return max(exact, key=lambda a: a.get("nb_fan") or 0) if exact else None
 
+    def search_artists(self, q: str, limit: int = 8) -> list[str]:
+        """Artist names as you type (adding an artist to a clip), most relevant first."""
+        body = self._get(SEARCH_URL, {"q": q, "limit": limit}, q)
+        return [a["name"] for a in (body or {}).get("data", []) if a.get("name")]
+
     def search_tracks(self, q: str, limit: int = 15) -> list[dict]:
         """Track search as you type (Post from Archive's song box): [{title, artist}], most popular first.
         Deezer's artist:"..." filter returns nothing lately, so callers put the artist's name in the query."""

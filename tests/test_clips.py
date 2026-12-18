@@ -129,6 +129,26 @@ def test_export_cuts_the_exact_range_cleanly_and_reuses_it(conn, videos):
             clips.export(conn, card["moment_id"], *bad)
 
 
+def test_a_cut_in_the_background_reports_progress_then_its_file(conn, videos):
+    setup_night(conn, videos)
+    card = next(c for c in clips.picks(conn, DAY)["cards"] if c["duration_ms"] // 1000 == 12)
+    seen = []
+    out = clips.export(conn, card["moment_id"], 1000, 7000, progress=seen.append)
+    assert seen and seen == sorted(seen) and 0.5 < seen[-1] <= 1.0  # ffmpeg's own progress, as it went
+
+    job = clips.start_export(card["moment_id"], 2000, 8000, connect=lambda: conn)
+    assert job["state"] in ("waiting", "cutting", "done") and 0 <= job["progress"] <= 1
+    clips._jobs[job["id"]]["thread"].join(60)
+    done = clips.export_job(job["id"])
+    assert done["state"] == "done" and done["progress"] == 1.0 and done["result"]["url"].startswith("/api/archive/exports/")
+    assert done["result"]["export_id"] != out["export_id"]
+
+    bad = clips.start_export(card["moment_id"], 5000, 5000, connect=lambda: conn)
+    clips._jobs[bad["id"]]["thread"].join(60)
+    assert clips.export_job(bad["id"])["state"] == "failed" and clips.export_job(bad["id"])["error"]
+    assert clips.export_job("nope") is None
+
+
 def test_save_skip_post_and_undo_are_separate(conn, videos):
     setup_night(conn, videos)
     cards = clips.picks(conn, DAY)["cards"]

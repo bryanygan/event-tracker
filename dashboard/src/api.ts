@@ -464,7 +464,9 @@ export type ShowSaved = { acts: string[]; venue: string | null; assigned: number
 
 // Post from Archive (tracker/clips.py): a playable moment from your own footage, ranges in whole milliseconds.
 export type ClipLine = { key: string; text: string; why: string }
-export type SongSuggestion = { title: string; artist: string; source: 'setlist' | 'search' }
+export type SongSuggestion = { title: string; artist: string; source: 'setlist' | 'search'; other?: boolean }
+export type SongRelation = 'cover' | 'feature' | 'guest'
+export type ArtistSuggestion = { artist: string; source: 'bill' | 'search' }
 
 export type ClipCard = {
   moment_id: number; rendition_id: number; version: 'original' | 'edited'
@@ -472,11 +474,13 @@ export type ClipCard = {
   duration_ms: number; start_ms: number; end_ms: number
   analyzed: boolean; reason: string | null; evidence: string | null; stale: boolean
   facts: { artist?: string; venue?: string; year?: number; role?: string; headliners?: string[]; bill?: string[]
-           artist_source?: 'you' | 'split' | 'only act'; song?: string }
+           artist_source?: 'you' | 'split' | 'only act'; song?: string
+           song_artist?: string; song_relation?: SongRelation; with?: string[]; guests?: string[] }
   hdr: boolean; has_audio: boolean
   alternatives: { id: number; uuid: string; version: string; duration_ms: number }[]
   other_moments: { id: number; start_ms: number; end_ms: number; reason: string | null }[]
-  song: { title: string; act: string | null; on_setlist: number; status: 'suggested' | 'confirmed' | 'rejected'; provider: string } | null
+  song: { title: string; artist: string | null; act: string | null; on_setlist: number
+          status: 'suggested' | 'confirmed' | 'rejected'; provider: string; relation: SongRelation | null } | null
   setlist: string[]
   state: 'saved' | 'skipped' | 'posted' | null
   saved: { start_ms: number; end_ms: number; overlay: string | null; description: string | null } | null
@@ -488,6 +492,8 @@ export type ClipActionBody = { action: ClipActionKind; start_ms?: number; end_ms
   description?: string; post_url?: string; request_key?: string }
 export type ClipActionRow = { id: number; moment_id: number; action: string; undone_at: string | null }
 export type ClipExport = { export_id: number; url: string; bytes: number; seconds: number }
+export type ExportJob = { id: string; state: 'waiting' | 'cutting' | 'done' | 'failed'; progress: number; elapsed: number
+  result: ClipExport | null; error: string | null }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...init })
@@ -594,6 +600,11 @@ const staticApi = {
   decideClipSong: readOnly,
   nameClipSong: readOnly,
   songSearch: async (_momentId: number, _q: string, _signal?: AbortSignal): Promise<SongSuggestion[]> => [],
+  startExport: readOnly,
+  exportJob: readOnly,
+  addClipArtist: readOnly,
+  removeClipArtist: readOnly,
+  artistSearch: async (_momentId: number, _q: string, _signal?: AbortSignal): Promise<ArtistSuggestion[]> => [],
 }
 
 const liveApi = {
@@ -688,8 +699,18 @@ const liveApi = {
     req<ClipCard>(`/api/archive/moments/${momentId}/act`, { method: 'POST', body: JSON.stringify({ artist }) }),
   decideClipSong: (momentId: number, confirm: boolean) =>
     req<ClipCard>(`/api/archive/moments/${momentId}/song`, { method: 'POST', body: JSON.stringify({ confirm }) }),
-  nameClipSong: (momentId: number, title: string, artist?: string) =>
-    req<ClipCard>(`/api/archive/moments/${momentId}/song`, { method: 'POST', body: JSON.stringify({ title, artist }) }),
+  nameClipSong: (momentId: number, title: string, artist?: string, relation?: SongRelation) =>
+    req<ClipCard>(`/api/archive/moments/${momentId}/song`, { method: 'POST', body: JSON.stringify({ title, artist, relation }) }),
+  // the cut runs on the PC in the background: start it, then poll for its progress
+  startExport: (momentId: number, start_ms: number, end_ms: number) =>
+    req<ExportJob>(`/api/archive/moments/${momentId}/export-job`, { method: 'POST', body: JSON.stringify({ start_ms, end_ms }) }),
+  exportJob: (jobId: string) => req<ExportJob>(`/api/archive/export-jobs/${jobId}`),
+  addClipArtist: (momentId: number, artist: string, role?: 'guest') =>
+    req<ClipCard>(`/api/archive/moments/${momentId}/artists`, { method: 'POST', body: JSON.stringify({ artist, role }) }),
+  removeClipArtist: (momentId: number, artist: string) =>
+    req<ClipCard>(`/api/archive/moments/${momentId}/artists?artist=${encodeURIComponent(artist)}`, { method: 'DELETE' }),
+  artistSearch: (momentId: number, q: string, signal?: AbortSignal) =>
+    req<ArtistSuggestion[]>(`/api/archive/moments/${momentId}/artist-search?q=${encodeURIComponent(q)}`, { signal }),
   // as you type a song: that night's setlist first, then Deezer (the clip's artist's songs when known)
   songSearch: (momentId: number, q: string, signal?: AbortSignal) =>
     req<SongSuggestion[]>(`/api/archive/moments/${momentId}/song-search?q=${encodeURIComponent(q)}`, { signal }),

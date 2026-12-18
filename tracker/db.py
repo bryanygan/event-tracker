@@ -690,6 +690,16 @@ CREATE TABLE IF NOT EXISTS clip_songs (
     PRIMARY KEY (rendition_id, fingerprint)
 );
 
+-- More than one artist in a clip (Post from Archive): the act is media.act_artist; these are the others you added,
+-- from the bill or not (a guest brought out). role: guest (came out for a song) or NULL (just "with").
+CREATE TABLE IF NOT EXISTS media_artists (
+    uuid TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    role TEXT,
+    added_at TEXT NOT NULL,
+    PRIMARY KEY (uuid, artist)
+);
+
 -- Extra on-screen lines and descriptions written from what a video model saw in this moment (clip_writer.py).
 -- Cached per moment and per the facts they were written from: a new artist or confirmed song writes them again.
 CREATE TABLE IF NOT EXISTS moment_copy (
@@ -780,6 +790,7 @@ _ADDED_COLUMNS = {
     "stories": {"origin": "TEXT NOT NULL DEFAULT 'news'"},
     "show_acts": {"role": "TEXT"},  # archive.py: headliner / opener / guest
     "media": {"act_artist": "TEXT"},  # clips.py: your per-clip "which act is this?"
+    "clip_songs": {"relation": "TEXT"},  # a song by someone else: cover / feature / guest (songid.set_song)
     # M8: an artist's own channel (artist_id = whose), and where a source came from (config, or musicbrainz links)
     "news_sources": {"artist_id": "INTEGER", "origin": "TEXT NOT NULL DEFAULT 'config'"},
 }

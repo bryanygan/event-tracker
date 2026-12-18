@@ -733,6 +733,20 @@ def archive_export(moment_id: int, body: ClipRange, c=Depends(get_db)):
     return _clip_call(clips.export, c, moment_id, body.start_ms, body.end_ms)
 
 
+@app.post("/api/archive/moments/{moment_id}/export-job")
+def archive_export_job(moment_id: int, body: ClipRange):
+    """Start the cut in the background; poll /api/archive/export-jobs/{id} for its progress (the card's bar)."""
+    return clips.start_export(moment_id, body.start_ms, body.end_ms)
+
+
+@app.get("/api/archive/export-jobs/{job_id}")
+def archive_export_job_status(job_id: str):
+    job = clips.export_job(job_id)
+    if job is None:
+        raise HTTPException(404, "that cut isn't running any more: try again")
+    return job
+
+
 @app.get("/api/archive/exports/{export_id}")
 def archive_export_file(export_id: int, c=Depends(get_db)):
     found = clips.export_file(c, export_id)
@@ -753,6 +767,7 @@ class ClipSong(BaseModel):
     confirm: bool | None = None  # yes: the card's suggested song is right (captions may name it); no: it isn't
     title: str | None = None     # or: you type the song yourself
     artist: str | None = None    # the song's artist, when you picked a suggestion
+    relation: str | None = None  # someone else's song: cover / feature / guest
 
 
 @app.get("/api/archive/moments/{moment_id}/song-search")
@@ -765,7 +780,8 @@ def archive_song_search(moment_id: int, q: str = "", c=Depends(get_db)):
 def archive_clip_song(moment_id: int, body: ClipSong, background: BackgroundTasks, c=Depends(get_db)):
     """Saved at once; this clip's written captions are redone after the response (they need a model call)."""
     if body.title is not None:
-        card = _clip_call(clips.name_song, c, moment_id, body.title, rewrite=False, artist=body.artist)
+        card = _clip_call(clips.name_song, c, moment_id, body.title, rewrite=False, artist=body.artist,
+                          relation=body.relation)
     elif body.confirm is not None:
         card = _clip_call(clips.decide_song, c, moment_id, body.confirm, rewrite=False)
     else:
@@ -783,6 +799,32 @@ def archive_clip_act(moment_id: int, body: ClipArtist, background: BackgroundTas
     """You say who's in this clip (one tap on the card). Returns the card with its new facts and template captions
     at once; the lines written from this clip are redone in the background and show on the next load."""
     card = _clip_call(clips.assign_act, c, moment_id, body.artist, rewrite=False)
+    background.add_task(clips.rewrite_later, moment_id)
+    return card
+
+
+class ClipExtraArtist(BaseModel):
+    artist: str
+    role: str | None = None      # guest (came out) or null (just "with")
+
+
+@app.get("/api/archive/moments/{moment_id}/artist-search")
+def archive_artist_search(moment_id: int, q: str = "", c=Depends(get_db)):
+    """Autofill for "+ add an artist": the night's other acts first, then Deezer."""
+    return _clip_call(clips.artist_search, c, moment_id, q)
+
+
+@app.post("/api/archive/moments/{moment_id}/artists")
+def archive_add_artist(moment_id: int, body: ClipExtraArtist, background: BackgroundTasks, c=Depends(get_db)):
+    """Another artist in this clip. Returns the card; its written lines are redone in the background."""
+    card = _clip_call(clips.add_artist, c, moment_id, body.artist, body.role, rewrite=False)
+    background.add_task(clips.rewrite_later, moment_id)
+    return card
+
+
+@app.delete("/api/archive/moments/{moment_id}/artists")
+def archive_remove_artist(moment_id: int, artist: str, background: BackgroundTasks, c=Depends(get_db)):
+    card = _clip_call(clips.remove_artist, c, moment_id, artist, rewrite=False)
     background.add_task(clips.rewrite_later, moment_id)
     return card
 

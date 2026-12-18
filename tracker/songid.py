@@ -296,10 +296,17 @@ def identify_new(conn, rendition_ids: list[int]) -> dict:
     return {k: dict(v) if isinstance(v, Counter) else v for k, v in out.items()}
 
 
-def set_song(conn, rendition_id: int, title: str, artist: str | None = None) -> dict:
+RELATIONS = ("cover", "feature", "guest")
+
+
+def set_song(conn, rendition_id: int, title: str, artist: str | None = None, relation: str | None = None) -> dict:
     """You name the song yourself (nothing was detected, or it was wrong). It's your answer, so it's confirmed.
     `artist` is the song's artist when you picked a suggestion. The act is the clip's artist; if the clip has none
-    yet, the act that artist names, else the act whose setlist has that song."""
+    yet, the act that artist names, else the act whose setlist has that song.
+    A song by someone other than the act says how (`relation`): the act covering it (the default), the act's
+    feature on it, or that artist came out as a guest for it (then they're added to the clip's artists too)."""
+    if relation is not None and relation not in RELATIONS:
+        raise ValueError(f"relation is one of {', '.join(RELATIONS)}")
     title = " ".join((title or "").split())[:120]
     artist = " ".join((artist or "").split())[:120] or None
     if not title:
@@ -322,12 +329,19 @@ def set_song(conn, rendition_id: int, title: str, artist: str | None = None) -> 
         act = bill[0]["artist"]
     else:
         raise ValueError("say who's in the clip first (that song isn't on this night's setlists)")
+    other = bool(artist) and _act_for([{"artist": act}], artist) is None  # someone else's song
+    relation = (relation or "cover") if other else None
     conn.execute("""INSERT INTO clip_songs (rendition_id, fingerprint, title, artist, act, on_setlist, hits, tries, status,
-                                            provider, checked_at) VALUES (?,?,?,?,?,?,0,0,'confirmed','you',?)
+                                            provider, checked_at, relation) VALUES (?,?,?,?,?,?,0,0,'confirmed','you',?,?)
                     ON CONFLICT (rendition_id, fingerprint) DO UPDATE SET title=excluded.title, artist=excluded.artist,
                       act=excluded.act, on_setlist=excluded.on_setlist, status='confirmed', provider='you',
-                      checked_at=excluded.checked_at""",
-                 (rendition_id, r["fingerprint"], title, artist or act, act, int(norm(title) in on_list), now_iso()))
+                      checked_at=excluded.checked_at, relation=excluded.relation""",
+                 (rendition_id, r["fingerprint"], title, artist or act, act, int(norm(title) in on_list), now_iso(),
+                  relation))
+    if relation == "guest":  # they were on stage: one of the clip's artists now
+        conn.execute("INSERT OR IGNORE INTO media_artists (uuid, artist, role, added_at) VALUES (?,?,?,?)",
+                     (r["uuid"], artist, "guest", now_iso()))
+        conn.execute("UPDATE media_artists SET role='guest' WHERE uuid=? AND artist=?", (r["uuid"], artist))
     conn.commit()
     decide(conn, rendition_id, True)  # names the clip's artist too, if it had none
     return song_for(conn, rendition_id)
@@ -359,6 +373,8 @@ def _remote(kind: str, arg: str) -> list[dict]:
         if kind == "top":
             found = client.find_artist(arg)
             _search_cache[key] = client.top_tracks(found["id"]) if found else []
+        elif kind == "artists":
+            _search_cache[key] = client.search_artists(arg)
         else:
             _search_cache[key] = client.search_tracks(arg)
         if len(_search_cache) > 500:
@@ -393,6 +409,8 @@ def search_songs(conn, rendition_id: int, q: str, limit: int = 12) -> list[dict]
         if act:
             found = [t for t in (_remote("search", f"{act} {q}") if q else _remote("top", act))
                      if _act_for([{"artist": act}], t["artist"])]
+            if len(want) >= 2:  # then anyone's: a cover, a feature, a guest's song
+                found += _remote("search", q)
         elif len(want) >= 2:
             for a in bill[:3]:  # a night's acts first: "{act} {what you typed}"
                 found += [t for t in _remote("search", f"{a['artist']} {q}") if _act_for([a], t["artist"])]
@@ -400,6 +418,9 @@ def search_songs(conn, rendition_id: int, q: str, limit: int = 12) -> list[dict]
     except requests.RequestException as exc:
         log.info("song search failed for %r: %s", q, exc)
     out += [{**t, "source": "search"} for t in found]
+    if act:  # the card asks how someone else's song is in this clip
+        for item in out:
+            item["other"] = _act_for([{"artist": act}], item["artist"]) is None
 
     seen, result = set(), []
     for item in out:

@@ -75,9 +75,19 @@ def _moment_text(m) -> str:
 
 
 def _facts(card_facts: dict) -> dict:
-    keep = {k: card_facts[k] for k in ("artist", "venue", "year", "role", "headliners", "song") if card_facts.get(k)}
+    keep = {k: card_facts[k] for k in ("artist", "venue", "year", "role", "headliners", "song", "song_artist")
+            if card_facts.get(k)}
     if card_facts.get("role") == "opener":
         keep["note"] = "they were an opening act that night"
+    rel = card_facts.get("song_relation")
+    if rel and card_facts.get("song_artist"):
+        keep["song_note"] = {"cover": "the artist is covering someone else's song",
+                             "feature": "the artist is performing their feature verse on someone else's song",
+                             "guest": "the song's artist came out as a guest to perform it"}[rel]
+    if card_facts.get("with"):
+        keep["also_on_stage"] = card_facts["with"]
+        if card_facts.get("guests"):
+            keep["brought_out_as_guests"] = card_facts["guests"]
     return keep
 
 
