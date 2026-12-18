@@ -333,3 +333,5 @@
   /artist/{id}/top for popularity. Wikidata's SPARQL service timed out (30 s) on exactly the award-winning songs;
   its plain API (wbsearchentities + wbgetentities) answers in under a second.
 - One MusicBrainz client per process: a new client per item doesn't share the 1 request/s spacing and gets 503s.
+- Photos access (osxphotos) belongs to the app you type in: a script the agent opens in Terminal via osascript still
+  gets 'auth_status = 2' (denied). The user has to start batch.sh in Terminal themselves.
