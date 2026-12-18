@@ -427,3 +427,9 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 - Disk: pre-cutting every moment (including ones a later Gemini analysis replaced) took 16.9 GB, more than the
   sources (14.9 GB). Pre-cuts are now only for the moments cards show, and `clip_batch tidy` (also run after each
   batch) deletes replaced cuts older than 2 days: freed 12 GB. PC 24 GB free, Mac 43 GB.
+- Batch 3: 100 videos, all imported and analysed (Gemini $1.06, lines $0.60; paid total $4.53, cap raised to $10).
+  Song ID suggested 96/100 (Shazam 40, ACRCloud 56 of Shazam's 60 misses).
+- ACRCloud: the first trial is nearly used up. Song ID now takes several accounts (ACRCLOUD_*, then ACR_HOST1/
+  ACR_ACCESS1/ACR_SECRET1, ACR_HOST2...: trials of people helping with the project) and moves to the next when
+  ACRCloud answers 3001/3003/3014. When none are left it stops without recording "no song", so those videos can
+  be tried again later (before, a used-up key silently marked every remaining video as a miss).
