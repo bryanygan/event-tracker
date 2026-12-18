@@ -182,7 +182,7 @@ const relationNote = (rel: SongRelation | null | undefined, artist: string | nul
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 // how long is left, from how far along it is and how long it's taken so far (null until there's enough to go on)
-const etaFrom = (p: number, elapsedS: number) => (p > 0.04 && elapsedS > 0.5 ? Math.max(0, elapsedS * (1 - p) / p) : null)
+const etaFrom = (p: number, elapsedS: number) => (p >= 1 ? 0 : p > 0.04 && elapsedS > 0.5 ? Math.max(0, elapsedS * (1 - p) / p) : null)
 const fmtEta = (s: number | null) => (s === null ? 'estimating…' : s < 1 ? 'almost done' : `~${Math.ceil(s)}s left`)
 const mb = (b: number) => (b / 1e6).toFixed(b < 1e7 ? 1 : 0)
 type SaveState = { stage: 'wait' | 'cut' | 'download' | 'ready'; progress: number; eta: number | null; note?: string
