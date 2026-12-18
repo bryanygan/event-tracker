@@ -129,3 +129,18 @@ def test_a_batch_stops_before_copying_when_the_pc_is_short_of_space(conn, tmp_pa
         clip_batch.run(conn, folder, said.append)
     assert conn.execute("SELECT COUNT(*) FROM renditions").fetchone()[0] == 0  # nothing copied
     assert any("cleared" in s for s in said)
+
+
+def test_a_batch_waits_out_another_writer(tmp_path):
+    from tracker import clip_batch, db
+    path = tmp_path / "t.db"
+    db.connect(path).close()
+    other = db.connect(path)
+    other.execute("BEGIN IMMEDIATE")  # the pipeline mid-write
+    import threading
+    threading.Timer(1.5, other.rollback).start()
+    conn = db.connect(path, timeout=clip_batch.LOCK_WAIT_SECONDS)
+    conn.execute("CREATE TABLE IF NOT EXISTS waited (x)")
+    conn.execute("INSERT INTO waited VALUES (1)")  # blocked until the other writer let go, not "database is locked"
+    conn.commit()
+    assert clip_batch.LOCK_WAIT_SECONDS >= 300

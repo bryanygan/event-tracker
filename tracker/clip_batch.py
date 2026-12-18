@@ -26,6 +26,7 @@ from pathlib import Path
 from . import analysis, clip_writer, clips, config, db, gemini
 
 log = logging.getLogger(__name__)
+LOCK_WAIT_SECONDS = 600  # the daily pipeline can hold the database for minutes; a batch waits instead of failing
 
 
 def pick(conn, n: int = 100) -> tuple[list[dict], dict]:
@@ -229,7 +230,7 @@ def main(argv=None) -> None:
         print("started", start(folder))
         return
     try:
-        with closing(db.connect()) as conn:
+        with closing(db.connect(timeout=LOCK_WAIT_SECONDS)) as conn:
             result = run(conn, folder, say) if args.cmd == "run" else {"prune": prune(conn, folder)}
         say("DONE " + json.dumps(result))
     except Exception as exc:  # the Mac is watching the log: say why, then fail

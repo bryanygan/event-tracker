@@ -760,14 +760,15 @@ CREATE TABLE IF NOT EXISTS clip_exports (
 """
 
 
-def connect(path: Path | str | None = None) -> sqlite3.Connection:
+def connect(path: Path | str | None = None, timeout: float = 30) -> sqlite3.Connection:
     path = Path(path or config.DB_PATH)
     if str(path) != ":memory:":
         path.parent.mkdir(parents=True, exist_ok=True)
     # check_same_thread=False: FastAPI may close a request's connection on a different worker thread than
     # the one that opened it (sync dependency teardown), which sqlite3 otherwise refuses with a 500.
     # Each connection is still used by one request/job at a time.
-    conn = sqlite3.connect(path, timeout=30, check_same_thread=False)
+    # timeout: how long to wait for another writer (a batch passes longer: the daily pipeline can hold it a while)
+    conn = sqlite3.connect(path, timeout=timeout, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")  # lets the dashboard read while a run writes
