@@ -132,3 +132,25 @@ def test_an_unconfirmed_song_has_no_insights(conn, tmp_path):
     clips.decide_song(conn, card["moment_id"], False, rewrite=False)
     assert song_insights.gather(conn, card["rendition_id"], mb=FakeMB(None), ranks=ranks(None),
                                 grammys=lambda t, a: {}, setlistfm=FakeSetlistFm([])) == {}
+
+
+def test_a_source_that_was_down_is_asked_again_the_next_day(conn, tmp_path):
+    card = night(conn, tmp_path)
+    rid = card["rendition_id"]
+
+    class Down:
+        calls = 0
+
+        def find_recording(self, artist, title):
+            self.calls += 1
+            raise requests.RequestException("503")
+    mb = Down()
+    kw = dict(ranks=ranks(None), grammys=lambda t, a: {"won": [], "nominated": []}, setlistfm=FakeSetlistFm([]))
+    song_insights.gather(conn, rid, mb=mb, **kw)
+    song_insights.gather(conn, rid, mb=mb, **kw)
+    assert mb.calls == 1  # cached for now
+    conn.execute("UPDATE song_insights SET checked_at='2020-01-01T00:00:00+00:00' WHERE kind='song'")
+    ok = FakeMB({"first_release_date": "2019-03-01", "album": None})
+    assert song_insights.gather(conn, rid, mb=ok, **kw)["release_year"] == 2019
+    stored = json.loads(conn.execute("SELECT data FROM song_insights WHERE kind='song'").fetchone()[0])
+    assert "incomplete" not in stored

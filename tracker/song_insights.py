@@ -32,6 +32,7 @@ from .store import now_iso
 log = logging.getLogger(__name__)
 
 SONG_TTL_DAYS = 30           # release dates and awards barely change; popularity ranks drift slowly
+RETRY_DAYS = 1               # a lookup where a source failed
 TOUR_TTL_DAYS = 7            # a running tour gets new setlists; a finished one is kept SONG_TTL_DAYS
 MIN_BEFORE_FOR_FIRST = 3     # "first time on the tour" needs at least this many earlier full setlists
 RARE_MIN_SHOWS, RARE_MAX_SHARE = 8, 0.3
@@ -59,11 +60,14 @@ def _get(conn, kind: str, key: str, ttl_days: float | None = None):
     r = conn.execute("SELECT data, checked_at FROM song_insights WHERE kind=? AND key=?", (kind, key)).fetchone()
     if r is None:
         return None
+    data = json.loads(r["data"])
     if ttl_days is not None:
+        if isinstance(data, dict) and data.get("incomplete"):
+            ttl_days = min(ttl_days, RETRY_DAYS)  # a source was down: try it again soon, not in a month
         age = datetime.now(timezone.utc) - datetime.fromisoformat(r["checked_at"])
         if age > timedelta(days=ttl_days):
             return None
-    return json.loads(r["data"])
+    return data
 
 
 def _put(conn, kind: str, key: str, data) -> None:
@@ -131,6 +135,7 @@ def gather(conn, rendition_id: int, *, mb=None, ranks=None, setlistfm=None, gram
     key = _song_key(ctx["artist"], ctx["title"])
     if force or _get(conn, "song", key, SONG_TTL_DAYS) is None:
         data: dict = dict(_get(conn, "song", key) or {})  # a source that fails now keeps what it said last time
+        data.pop("incomplete", None)
         try:
             rec = (mb or _client("mb")).find_recording(ctx["artist"], ctx["title"])
             data.pop("released", None), data.pop("album", None)
@@ -138,18 +143,21 @@ def gather(conn, rendition_id: int, *, mb=None, ranks=None, setlistfm=None, gram
                 data.update(released=rec["first_release_date"], album=rec["album"])
         except requests.RequestException as exc:
             log.info("MusicBrainz: %s", _why(exc))
+            data["incomplete"] = True
         try:
             if grammys is None:
                 from .fetchers.wikidata import song_grammys as grammys
             data["grammys"] = grammys(ctx["title"], ctx["artist"])
         except requests.RequestException as exc:
             log.info("Wikidata: %s", _why(exc))
+            data["incomplete"] = True
         try:
             top = (ranks or _deezer_top)(ctx["artist"])
             if top:
                 data["top"] = top
         except requests.RequestException as exc:
             log.info("Deezer: %s", _why(exc))
+            data["incomplete"] = True
         _put(conn, "song", key, data)
     if ctx["mbid"] and ctx["tour"]:
         tkey = f"{ctx['mbid']}|{ctx['tour']}"

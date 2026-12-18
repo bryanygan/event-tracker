@@ -157,6 +157,11 @@ def run(conn, folder: Path | str, say=print) -> dict:
         say(f"lines: {json.dumps(result['lines'])}")
     else:
         say("GEMINI_API_KEY isn't set: local moments only")
+    try:  # song facts for captions: new confirmations, and lookups a source was down for (cached otherwise)
+        from . import song_insights
+        result["song_insights"] = song_insights.backfill(conn)
+    except Exception as exc:  # noqa: BLE001 - extra; never fails the batch
+        log.warning("song insights: %s", type(exc).__name__)
     result["spent_total_usd"] = round(analysis.spent(conn), 4)
     result["budget_usd"] = config.ARCHIVE_ANALYSIS_BUDGET_USD
     result["prune"] = prune(conn, folder)
