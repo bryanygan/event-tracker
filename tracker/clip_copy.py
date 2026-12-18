@@ -180,8 +180,8 @@ def insight_descriptions(f: dict) -> list[str]:
         out.append(f"{s} live: one of only {i['tour_plays']} times {a} played it on the {i['tour']}")
     if i.get("first_on_tour") and i.get("tour"):
         out.append(f"the first {s} of the {i['tour']}")
-    if i.get("age_years"):
-        out.append(f"{s} turned {i['age_years']} and {a} still plays it like this")
+    if i.get("release_year") and not (i.get("album") and _norm(i["album"]) != _norm(s)):
+        out.append(f"{a} - {s} ({i['release_year']}) live in {y}")
     return out
 
 
