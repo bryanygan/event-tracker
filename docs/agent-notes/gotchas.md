@@ -323,3 +323,8 @@
 - First real pass on a DB copy: 22 venues, 183 of 797 upcoming shows there matched; 54 of 85 open event ideas got
   an Instagram poster (14 had a listing poster before). Artist accounts (MusicBrainz handle) were only tested
   offline: Meta's meter was at 75% by then.
+
+- `.timeline` is the My shows histogram's class (index.css, display:flex): a new component's class named the same
+  collapsed the clip trim bar to 0 px wide. Prefix new component classes (clip-tl).
+- Pre-cutting every analysed moment at full bitrate filled the mini PC's disk (14.7 GB of cuts). Exports are a
+  capped cache now; check free space before anything copies a batch in.

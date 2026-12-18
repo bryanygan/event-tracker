@@ -433,3 +433,17 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   ACR_ACCESS1/ACR_SECRET1, ACR_HOST2...: trials of people helping with the project) and moves to the next when
   ACRCloud answers 3001/3003/3014. When none are left it stops without recording "no song", so those videos can
   be tried again later (before, a used-up key silently marked every remaining video as a miss).
+
+## 2026-12-18 — Post from Archive: trim timeline, save progress, other artists; PC disk full
+
+- Batch 4 failed overnight: the PC's C: was full (0.24 GB free). Cached cuts had grown back to 14.7 GB: every batch
+  pre-cut ~110 moments at the source's bitrate (7-11 GB). Batches no longer pre-cut; cuts are made on demand (a
+  background job the card polls for a progress bar + ETA) and the cache is capped at 3 GB, oldest first
+  (ARCHIVE_EXPORT_CACHE_GB). A batch checks free space before copying (size + 3 GB) and clears old cuts first.
+  The batch log now ends with its FAILED line (the traceback used to follow it, so the Mac's watcher never saw it).
+- Card: one touch timeline (playhead + start/end handles; top of the bar = playhead, lower = nearest handle;
+  zoomed around the range for long recordings), ±0.1 s steps, play button, 🎲 for on-screen text / description,
+  songs by other artists (cover / feature / guest: captions say so; a guest joins the clip's artists), "+ Artist".
+  Checked in WebKit at 402x874 with touch: no sideways scroll, no tap target under 40 px.
+- Under load (the batch's previews at 100% CPU) one cut fell back to software HEVC and took minutes; Quick Sync
+  itself works from the API. The fallback reason is now in the job's notes, the save toast and logs/api.log.
