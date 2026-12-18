@@ -126,15 +126,54 @@ async def _recognise(paths: list[Path]) -> list[tuple[str, str] | None]:
 
 # --- ACRCloud (official, paid; ACRCLOUD_HOST / ACRCLOUD_ACCESS_KEY / ACRCLOUD_ACCESS_SECRET in .env) -------------
 
+# ACRCloud accounts, tried in order: ACRCLOUD_HOST / _ACCESS_KEY / _ACCESS_SECRET, then ACR_HOST1 / ACR_ACCESS1 /
+# ACR_SECRET1, ACR_HOST2 ... (trials of people working on this). One is used until ACRCloud says it's used up
+# (or its keys stop working), then the next; when none are left, song ID stops without recording "no song".
+ACR_USED_UP = {3001, 3003, 3014}  # invalid/expired key, limit exceeded, invalid signature (all: try the next)
+_acr_skip: set[int] = set()  # accounts found used up in this process
+
+
+class AcrExhausted(Exception):
+    """Every ACRCloud account is used up (or failing): stop, so nothing is recorded as "no song"."""
+
+
+def _acr_accounts() -> list[tuple[str, str, str]]:
+    names = [("ACRCLOUD_HOST", "ACRCLOUD_ACCESS_KEY", "ACRCLOUD_ACCESS_SECRET")]
+    names += [(f"ACR_HOST{n}", f"ACR_ACCESS{n}", f"ACR_SECRET{n}") for n in range(1, 10)]
+    out = []
+    for keys in names:
+        host, access, secret = (os.getenv(k, "").strip() for k in keys)
+        if host and access and secret:
+            out.append((host.removeprefix("https://").removeprefix("http://").rstrip("/"), access, secret))
+    return out
+
+
 def acr_ready() -> bool:
-    return all(os.getenv(k, "").strip() for k in ("ACRCLOUD_HOST", "ACRCLOUD_ACCESS_KEY", "ACRCLOUD_ACCESS_SECRET"))
+    return any(i not in _acr_skip for i in range(len(_acr_accounts())))
 
 
 def _acr_identify(path: Path) -> list[tuple[str, str]]:
     """Every (artist, title) ACRCloud returns for one snippet: exact fingerprint matches first, then cover-song
-    (melody) matches, which is what tends to catch live versions. Signed per ACRCloud's identify API."""
-    host = os.getenv("ACRCLOUD_HOST", "").strip().removeprefix("https://").rstrip("/")
-    access, secret = os.getenv("ACRCLOUD_ACCESS_KEY", "").strip(), os.getenv("ACRCLOUD_ACCESS_SECRET", "").strip()
+    (melody) matches, which is what tends to catch live versions. Signed per ACRCloud's identify API. Moves to the
+    next account when one is used up."""
+    for i, account in enumerate(_acr_accounts()):
+        if i in _acr_skip:
+            continue
+        code, msg, out = _acr_call(account, path)
+        if code in ACR_USED_UP:
+            log.warning("acrcloud account %d used up or refused (%s: %s); trying the next", i + 1, code, msg)
+            _acr_skip.add(i)
+            continue
+        if code == 1001:  # no result
+            return []
+        if code != 0:
+            raise RuntimeError(f"ACRCloud status {code}: {msg}")
+        return out
+    raise AcrExhausted("every ACRCloud account is used up")
+
+
+def _acr_call(account: tuple[str, str, str], path: Path) -> tuple[int | None, str | None, list[tuple[str, str]]]:
+    host, access, secret = account
     ts = str(int(time.time()))
     signature = base64.b64encode(hmac.new(secret.encode(), f"POST\n/v1/identify\n{access}\naudio\n1\n{ts}".encode(),
                                           hashlib.sha1).digest()).decode()
@@ -143,11 +182,7 @@ def _acr_identify(path: Path) -> list[tuple[str, str]]:
                       data={"access_key": access, "sample_bytes": str(len(data)), "timestamp": ts,
                             "signature": signature, "data_type": "audio", "signature_version": "1"})
     body = r.json()
-    code = (body.get("status") or {}).get("code")
-    if code == 1001:  # no result
-        return []
-    if code != 0:
-        raise RuntimeError(f"ACRCloud status {code}: {(body.get('status') or {}).get('msg')}")
+    status = body.get("status") or {}
     meta = body.get("metadata") or {}
     out = []
     for kind in ("music", "humming"):
@@ -155,7 +190,7 @@ def _acr_identify(path: Path) -> list[tuple[str, str]]:
             artists = " & ".join(a.get("name", "") for a in m.get("artists") or [])
             if m.get("title"):
                 out.append((artists, m["title"]))
-    return out
+    return status.get("code"), status.get("msg"), out
 
 
 def _acr_recognise(paths: list[Path]) -> list[tuple[str, str] | None]:
@@ -255,6 +290,9 @@ def identify_new(conn, rendition_ids: list[int]) -> dict:
                 out["shazam" if provider == PROVIDER else "acrcloud"][res["status"]] += 1
             except (clips.MediaError, LookupError) as exc:
                 log.info("song ID skipped for %s: %s", rid, exc)
+            except AcrExhausted:
+                out["skipped"].append("ACRCloud accounts used up: the rest can try again later")
+                break
     return {k: dict(v) if isinstance(v, Counter) else v for k, v in out.items()}
 
 
@@ -401,12 +439,15 @@ def main(argv=None) -> None:
         tally = Counter()
         for rid in ids:
             if args.provider == "acrcloud" and not acr_ready():
-                sys.exit("set ACRCLOUD_HOST, ACRCLOUD_ACCESS_KEY and ACRCLOUD_ACCESS_SECRET in .env first")
+                sys.exit("no ACRCloud account left: set ACRCLOUD_* (or ACR_HOST1/ACR_ACCESS1/ACR_SECRET1...) in .env")
             try:
                 res = run(conn, rid, args.force, args.provider)
             except (clips.MediaError, LookupError) as exc:
                 print(rid, "skipped:", exc)
                 continue
+            except AcrExhausted as exc:
+                print("stopped:", exc)
+                break
             tally[res["status"]] += 1
             if not res.get("cached"):
                 print(rid, res["status"], res.get("title") or "", f"({res.get('heard')}/{res.get('of')} snippets)")

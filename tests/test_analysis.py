@@ -268,6 +268,41 @@ def test_acrcloud_tries_only_the_misses_signs_its_requests_and_is_judged_by_the_
 
 
 @needs_ffmpeg
+def test_acrcloud_moves_to_the_next_account_when_one_is_used_up_and_stops_cleanly_when_all_are(conn, tmp_path, monkeypatch):
+    import responses
+    from tracker import songid
+    for k, v in (("ACRCLOUD_HOST", "a.acrcloud.test"), ("ACRCLOUD_ACCESS_KEY", "k0"), ("ACRCLOUD_ACCESS_SECRET", "s0"),
+                 ("ACR_HOST1", "https://b.acrcloud.test/"), ("ACR_ACCESS1", "k1"), ("ACR_SECRET1", "s1"),
+                 ("ACR_HOST2", "c.acrcloud.test"), ("ACR_ACCESS2", "k2")):  # account 3 has no secret: not used
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(songid.time, "sleep", lambda s: None)
+    assert [a[0] for a in songid._acr_accounts()] == ["a.acrcloud.test", "b.acrcloud.test"]
+    src = make_video(tmp_path / "v.mov", 9)
+    archive.ingest(conn, [item("v", "2024-05-01T21:30:00-04:00", 9)])
+    sid = conn.execute("SELECT id FROM shows").fetchone()["id"]
+    archive.confirm(conn, sid, artists=["Velvet Static"], venue="Union Transfer")
+    rid = clips.add(conn, "v", src)["rendition_id"]
+    conn.execute("""INSERT INTO clip_songs (rendition_id, fingerprint, status, provider, tries, checked_at)
+                    SELECT id, fingerprint, 'none', 'shazamio', 1, 'now' FROM renditions WHERE id=?""", (rid,))
+    used_up = {"status": {"code": 3003, "msg": "limit exceeded"}}
+    hit = {"status": {"code": 0, "msg": "Success"},
+           "metadata": {"music": [{"title": "Glass Hour", "artists": [{"name": "Velvet Static"}]}]}}
+    with responses.RequestsMock(assert_all_requests_are_fired=False) as rm:
+        rm.add(responses.POST, "https://a.acrcloud.test/v1/identify", json=used_up)
+        rm.add(responses.POST, "https://b.acrcloud.test/v1/identify", json=hit)
+        assert songid.run(conn, rid, provider="acrcloud", force=True)["title"] == "Glass Hour"
+        assert [c.request.url.split("/")[2] for c in rm.calls].count("a.acrcloud.test") == 1  # skipped after that
+    # every account used up: stop, and the video keeps its old answer (it can be tried again later)
+    conn.execute("UPDATE clip_songs SET status='none', provider='shazamio', title=NULL")
+    with responses.RequestsMock() as rm:
+        rm.add(responses.POST, "https://b.acrcloud.test/v1/identify", json=used_up)
+        with pytest.raises(songid.AcrExhausted):
+            songid.run(conn, rid, provider="acrcloud")
+    assert tuple(conn.execute("SELECT status, provider FROM clip_songs").fetchone()) == ("none", "shazamio")
+    assert not songid.acr_ready()
+
+
+@needs_ffmpeg
 def test_you_can_name_a_song_yourself(conn, tmp_path):
     src = make_video(tmp_path / "v.mov", 9)
     archive.ingest(conn, [item("v", "2024-05-01T21:30:00-04:00", 9)])
