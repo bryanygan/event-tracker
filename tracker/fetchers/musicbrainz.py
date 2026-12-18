@@ -97,3 +97,32 @@ class MusicBrainzClient:
                 return {"id": g["id"], "title": g["title"], "first_release_date": g.get("first-release-date") or None,
                         "primary_type": g.get("primary-type")}
         return None
+
+    def find_recording(self, artist: str, title: str) -> dict | None:
+        """When a song first came out, and on what (Post from Archive's insights). Recordings with exactly this title
+        (ignoring case and punctuation) credited to the artist, studio versions only (no live / remix / demo
+        disambiguation); the earliest first release wins. {"first_release_date", "album"} or None."""
+        def esc(s: str) -> str:
+            return s.replace("\\", "\\\\").replace('"', '\\"')
+        r = self._get("https://musicbrainz.org/ws/2/recording",
+                      {"query": f'recording:"{esc(title)}" AND artist:"{esc(artist)}"', "limit": 25})
+        from ..search import fold
+        best = None
+        for rec in r.json().get("recordings", []):
+            credit = " ".join(c.get("name", "") + c.get("joinphrase", "") for c in rec.get("artist-credit") or [])
+            if (int(rec.get("score", 0)) < MIN_SCORE or fold(rec.get("title")) != fold(title)
+                    or fold(artist) not in fold(credit) or rec.get("video")
+                    or any(w in (rec.get("disambiguation") or "").lower()
+                           for w in ("live", "remix", "demo", "acoustic", "instrumental", "sped up", "slowed"))):
+                continue
+            date = rec.get("first-release-date")
+            if not date or len(date) < 4:
+                continue
+            albums = sorted((x.get("date") or "9999", x.get("release-group", {}).get("title") or x.get("title"))
+                            for x in rec.get("releases") or []
+                            if (x.get("release-group") or {}).get("primary-type") == "Album"
+                            and not (x.get("release-group") or {}).get("secondary-types"))
+            if best is None or date < best["first_release_date"]:
+                best = {"first_release_date": date, "album": albums[0][1] if albums else None}
+        return best
+

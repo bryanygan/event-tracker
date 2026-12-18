@@ -84,6 +84,12 @@ def _facts(card_facts: dict) -> dict:
         keep["song_note"] = {"cover": "the artist is covering someone else's song",
                              "feature": "the artist is performing their feature verse on someone else's song",
                              "guest": "the song's artist came out as a guest to perform it"}[rel]
+    ins = card_facts.get("insights") or {}
+    said = {k: ins[k] for k in ("release_year", "age_years", "album", "grammy_won", "grammy_nominated", "tour",
+                                "first_on_tour", "back_after", "tour_plays", "tour_shows", "opened", "closed")
+            if ins.get(k)}
+    if said:
+        keep["song_facts"] = said  # verified (MusicBrainz, Wikidata, setlist.fm): usable in a line
     if card_facts.get("with"):
         keep["also_on_stage"] = card_facts["with"]
         if card_facts.get("guests"):

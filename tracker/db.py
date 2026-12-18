@@ -690,6 +690,17 @@ CREATE TABLE IF NOT EXISTS clip_songs (
     PRIMARY KEY (rendition_id, fingerprint)
 );
 
+-- Facts about confirmed songs for insightful captions (tracker/song_insights.py): kind song (MusicBrainz release,
+-- Wikidata awards, Last.fm top tracks; key = artist key|song) or tour (setlist.fm: that tour's setlists; key =
+-- mbid|tour). JSON, refreshed after a while.
+CREATE TABLE IF NOT EXISTS song_insights (
+    kind TEXT NOT NULL,
+    key TEXT NOT NULL,
+    data TEXT NOT NULL,
+    checked_at TEXT NOT NULL,
+    PRIMARY KEY (kind, key)
+);
+
 -- More than one artist in a clip (Post from Archive): the act is media.act_artist; these are the others you added,
 -- from the bill or not (a guest brought out). role: guest (came out for a song) or NULL (just "with").
 CREATE TABLE IF NOT EXISTS media_artists (

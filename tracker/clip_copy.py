@@ -122,6 +122,68 @@ def overlays(f: dict) -> list[dict]:
     return out
 
 
+def insight_overlays(f: dict) -> list[dict]:
+    """Lines with something to say about the song, from song_insights (each fact from a named source). Only for a
+    song you confirmed on the act's own clip. `why` names the source."""
+    a, s, i = f.get("artist"), f.get("song"), f.get("insights") or {}
+    if not (a and s and i):
+        return []
+    out: list[dict] = []
+    add = lambda key, src, text: out.append(_o(f"insight_{key}", f"insight · {src}", text))  # noqa: E731
+    if i.get("age_years"):
+        n = i["age_years"]
+        add("age", "MusicBrainz", f"i can't believe {s} is {n} years old already")
+        add("age_hits", "MusicBrainz", f"{s} came out {n} years ago and still hits like this")
+    if i.get("weeks_old_at_show") is not None:
+        w = i["weeks_old_at_show"]
+        add("fresh", "MusicBrainz", f"{s} had only been out {w} week{'s' if w != 1 else ''} when i saw this"
+            if w else f"{s} came out that week and {a} played it live")
+    if i.get("grammy_won"):
+        g = i["grammy_won"]
+        add("grammy", "Wikidata", f"can you believe {s} won a grammy?!")
+        add("grammy_live", "Wikidata", f"the grammy-winning {s}, live" + (f" ({g['year']} win)" if g.get("year") else ""))
+    elif i.get("grammy_nominated"):
+        add("grammy_nom", "Wikidata", f"{s} got a grammy nomination and this is why")
+    if i.get("top_rank") == 1:
+        add("biggest", "Last.fm", f"{s} is {a}'s biggest song and you could feel it")
+    elif i.get("top_rank"):
+        add("big", "Last.fm", f"{s} is one of {a}'s biggest songs and it showed")
+    if i.get("underrated"):
+        add("underrated", "Last.fm", f"{s} is definitely one of {a}'s most underrated songs")
+        add("underrated_talk", "Last.fm", f"nobody talks about {s} enough")
+    t = i.get("tour")
+    if i.get("first_on_tour") and t:
+        add("first_on_tour", "setlist.fm", f"first time {a} performed {s} on the {t}")
+        add("finally", "setlist.fm", f"{a} changed up the setlist and finally played {s}")
+    if i.get("back_after"):
+        add("back_after", "setlist.fm", f"{a} brought {s} back after {i['back_after']} shows without it")
+    if i.get("tour_plays") and t:
+        add("rare", "setlist.fm", f"{a} only played {s} at {i['tour_plays']} of {i['tour_shows']} shows on the {t}")
+    if i.get("opened"):
+        add("opened", "setlist", f"{a} opened the show with {s}")
+    if i.get("closed"):
+        add("closed", "setlist", f"{a} closed the show with {s}")
+    if i.get("album") and _norm(i["album"]) != _norm(s):
+        add("album", "MusicBrainz", f"{s} from {i['album']}, live")
+    return out
+
+
+def insight_descriptions(f: dict) -> list[str]:
+    a, s, i, y = f.get("artist"), f.get("song"), f.get("insights") or {}, f.get("year")
+    if not (a and s and i):
+        return []
+    out = []
+    if i.get("album") and i.get("release_year") and _norm(i["album"]) != _norm(s):
+        out.append(f"{a} - {s} (from {i['album']}, {i['release_year']}) live in {y}")
+    if i.get("tour_plays") and i.get("tour"):
+        out.append(f"{s} live: one of only {i['tour_plays']} times {a} played it on the {i['tour']}")
+    if i.get("first_on_tour") and i.get("tour"):
+        out.append(f"the first {s} of the {i['tour']}")
+    if i.get("age_years"):
+        out.append(f"{s} turned {i['age_years']} and {a} still plays it like this")
+    return out
+
+
 def descriptions(f: dict) -> list[str]:
     a, y, v = f.get("artist"), f.get("year"), f.get("venue")
     when = ""
@@ -194,7 +256,7 @@ def lead_with_new_angle(cards: list[dict]) -> None:
     used_text: set[str] = set()
     for c in cards:
         ov = c.get("overlays") or []
-        if ov and ov[0]["key"].startswith("clip_"):  # written from this clip: it leads as it is
+        if ov and ov[0]["key"].startswith(("clip_", "insight_")):  # written from this clip / an insight: it leads
             continue
         for i, o in enumerate(ov):
             if o["why"] not in used_angles and _norm(o["text"]) not in used_text:

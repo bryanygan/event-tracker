@@ -356,8 +356,12 @@ def _copy(conn, f: dict, *, seed: int = 0, duration_ms: int = 0) -> dict:
     else:
         tags = ["#concerts", *(["#philly"] if (f.get("city") or "").lower() == "philadelphia" else []), "#fyp"]
     recent = _recent_lines(conn)
-    return {"overlays": clip_copy.arrange(clip_copy.overlays(facts), seed, recent),
-            "descriptions": clip_copy.arrange(clip_copy.descriptions(facts), seed, recent, text=lambda x: x),
+    # lines with an insight about the song lead (when there are any), then the templates
+    return {"overlays": clip_copy.arrange(clip_copy.insight_overlays(facts), seed, recent)
+                        + clip_copy.arrange(clip_copy.overlays(facts), seed, recent),
+            "descriptions": list(dict.fromkeys(
+                clip_copy.arrange(clip_copy.insight_descriptions(facts), seed, recent, text=lambda x: x)
+                + clip_copy.arrange(clip_copy.descriptions(facts), seed, recent, text=lambda x: x))),
             "hashtags": tags}
 
 
@@ -529,6 +533,10 @@ def _card(conn, moment_id: int) -> dict | None:
         f = {**f, "song": song["title"]}  # named only once you confirmed it, and only for that act's clip
         if song.get("relation") and song["artist"]:  # someone else's song: whose, and how it's in the clip
             f.update(song_artist=song["artist"], song_relation=song["relation"])
+        from . import song_insights  # release, awards, tour rarity...: cached facts, no network here
+        ins = song_insights.for_clip(conn, r["rendition_id"])
+        if ins:
+            f = {**f, "insights": ins}
     copy = _copy(conn, f, seed=r["id"], duration_ms=r["duration_ms"])
     from . import clip_writer  # lines written from what happens in this clip: extra, listed first
     written = clip_writer.cached(conn, r["id"], f) if r["origin"] == "gemini" else None
@@ -548,7 +556,7 @@ def _card(conn, moment_id: int) -> dict | None:
         "analyzed": r["origin"] != "whole", "reason": r["reason"], "evidence": r["evidence"],
         "stale": r["fingerprint"] != r["rfp"],
         "facts": {k: f.get(k) for k in ("artist", "venue", "year", "role", "headliners", "bill", "artist_source", "song",
-                                        "song_artist", "song_relation", "with", "guests")
+                                        "song_artist", "song_relation", "with", "guests", "insights")
                   if f.get(k)},
         "song": song and {k: song.get(k) for k in ("title", "artist", "act", "on_setlist", "status", "provider", "relation")},
         "setlist": songid.setlist_for(conn, r["uuid"]) if f.get("bill") else [],  # suggestions when you type one
@@ -700,8 +708,16 @@ def decide_song(conn, moment_id: int, confirm: bool, rewrite: bool = True) -> di
 
 
 def rewrite_later(moment_id: int) -> None:
-    """_rewrite on its own connection, after the response (the API's background task): your tap returns at once."""
+    """After the response (the API's background task), on its own connection: look up insights for a confirmed song
+    (song_insights.gather; cached), then write this clip's lines again. Your tap returns at once."""
+    from . import song_insights
     with closing(db.connect()) as conn:
+        row = conn.execute("SELECT rendition_id FROM moments WHERE id=?", (moment_id,)).fetchone()
+        if row:
+            try:
+                song_insights.gather(conn, row["rendition_id"])
+            except Exception:  # noqa: BLE001 - insights are extra; the rewrite still happens
+                log.exception("song insights failed for moment %s", moment_id)
         _rewrite(conn, moment_id)
 
 

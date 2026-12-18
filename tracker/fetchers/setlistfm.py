@@ -129,6 +129,25 @@ class SetlistFmClient:
                 break
         return out
 
+    def tour_setlists(self, mbid: str, tour: str, max_pages: int = 10) -> list[dict]:
+        """Every setlist logged for the artist's tour: [{"date", "songs"}] oldest first (songs in set order, tape
+        intros left out). Shows logged without songs are kept with an empty list; callers count only full ones."""
+        out: list[dict] = []
+        for page in range(1, max_pages + 1):
+            body = self._get("/search/setlists", {"artistMbid": mbid, "tourName": tour, "p": page})
+            batch = (body or {}).get("setlist", [])
+            for s in batch:
+                try:
+                    d = datetime.strptime(s["eventDate"], "%d-%m-%Y").date()
+                except (KeyError, ValueError):
+                    continue
+                songs = [x["name"] for st in (s.get("sets") or {}).get("set", []) for x in st.get("song", [])
+                         if x.get("name") and not x.get("tape")]
+                out.append({"date": d, "songs": songs})
+            if not batch or page * int((body or {}).get("itemsPerPage") or 20) >= int((body or {}).get("total") or 0):
+                break
+        return sorted(out, key=lambda x: x["date"])
+
     def lineup_size(self, venue_id: str | None, d: date) -> int | None:
         """How many artists have setlists at that venue that day. setlist.fm has no festival flag, but this
         separates "their own show" (headliner + openers, ~1-4) from radio shows and festivals
