@@ -447,3 +447,14 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   Checked in WebKit at 402x874 with touch: no sideways scroll, no tap target under 40 px.
 - Under load (the batch's previews at 100% CPU) one cut fell back to software HEVC and took minutes; Quick Sync
   itself works from the API. The fallback reason is now in the job's notes, the save toast and logs/api.log.
+
+## 2026-12-18 — Song insights for captions
+
+- `tracker/song_insights.py`: facts about a clip's confirmed song, cached in `song_insights`, read by cards without
+  network: first release + album (MusicBrainz recordings), Grammys won / nominated (Wikidata), biggest vs
+  underrated (Deezer top 50), first time / rare / back after N shows on the tour (setlist.fm tour setlists),
+  opened / closed the set (the stored setlist). Lines lead the card's list, `why` names the source; descriptions
+  too; the clip writer gets them as verified facts. Looked up after you confirm or name a song (background),
+  in each batch, or `python -m tracker.song_insights backfill`. A failed source is retried after a day.
+- 15 confirmed songs so far; 14 have insights. Tour insights wait on a setlist.fm key on the PC (only the Mac has
+  one). Stream counts: no free source (Spotify's API only has 0-100 popularity).

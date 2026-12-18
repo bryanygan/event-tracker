@@ -328,3 +328,8 @@
   collapsed the clip trim bar to 0 px wide. Prefix new component classes (clip-tl).
 - Pre-cutting every analysed moment at full bitrate filled the mini PC's disk (14.7 GB of cuts). Exports are a
   capped cache now; check free space before anything copies a batch in.
+
+- Last.fm's artist.getTopTracks now answers error 33 "Pro Required" (paid subscription): use Deezer's
+  /artist/{id}/top for popularity. Wikidata's SPARQL service timed out (30 s) on exactly the award-winning songs;
+  its plain API (wbsearchentities + wbgetentities) answers in under a second.
+- One MusicBrainz client per process: a new client per item doesn't share the 1 request/s spacing and gets 503s.
