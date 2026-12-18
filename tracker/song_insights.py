@@ -4,7 +4,7 @@ Every insight comes from data, never from a model:
   - MusicBrainz: when the song first came out, and its album ("can't believe it's 6 years old", "only out 3 weeks
     when i saw this");
   - Wikidata: Grammys it won or was nominated for;
-  - Last.fm: where it sits in the artist's most-played songs ("their biggest song" / "underrated");
+  - Deezer: where it sits in the artist's most popular songs ("their biggest song" / "underrated");
   - setlist.fm: the rest of that tour's setlists ("first time on the tour", "only played at 4 of 31 shows",
     "back after 9 shows without it");
   - the night's own setlist (already stored): opened or closed the set with it.
@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
@@ -30,13 +31,23 @@ from .store import now_iso
 
 log = logging.getLogger(__name__)
 
-SONG_TTL_DAYS = 30           # release dates and awards barely change; Last.fm ranks drift slowly
+SONG_TTL_DAYS = 30           # release dates and awards barely change; popularity ranks drift slowly
 TOUR_TTL_DAYS = 7            # a running tour gets new setlists; a finished one is kept SONG_TTL_DAYS
 MIN_BEFORE_FOR_FIRST = 3     # "first time on the tour" needs at least this many earlier full setlists
 RARE_MIN_SHOWS, RARE_MAX_SHARE = 8, 0.3
 BACK_AFTER_MIN = 5           # "brought it back after N shows" from this many shows without it
-TOP_BIGGEST, TOP_UNDERRATED = 3, 25  # Last.fm rank: 1-3 = one of their biggest; outside the top 25 = underrated
+TOP_BIGGEST, TOP_UNDERRATED = 3, 25  # Deezer rank: 1-3 = one of their biggest; outside the top 25 = underrated
 FRESH_WEEKS = 12             # "only out N weeks when i saw this"
+
+
+def _why(exc: Exception) -> str:
+    """An error for the log without its URL: Last.fm and setlist.fm keys travel in the request."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return f"{type(exc).__name__}{f' {status}' if status else ''}"
+
+
+def _base(title: str) -> str:
+    return _norm(re.sub(r"\s*[(\[][^)\]]*[)\]]|\s+-\s+.*$", "", title or "")) or _norm(title)
 
 
 def _norm(s: str | None) -> str:
@@ -86,7 +97,15 @@ def _context(conn, rendition_id: int) -> dict | None:
 
 # --- lookups -------------------------------------------------------------------------------------------------------
 
-def gather(conn, rendition_id: int, *, mb=None, lastfm=None, setlistfm=None, grammys=None, force: bool = False) -> dict:
+def _deezer_top(artist: str) -> list[str] | None:
+    """The artist's most popular songs on Deezer, most first (Last.fm's top tracks now need a paid key)."""
+    from .fetchers.deezer import DeezerClient
+    client = DeezerClient()
+    found = client.find_artist(artist)
+    return [t["title"] for t in client.top_tracks(found["id"], limit=50)] if found else None
+
+
+def gather(conn, rendition_id: int, *, mb=None, ranks=None, setlistfm=None, grammys=None, force: bool = False) -> dict:
     """Fill the cache for this clip's song (and its tour). Returns what's known now (for_clip)."""
     ctx = _context(conn, rendition_id)
     if ctx is None:
@@ -100,20 +119,19 @@ def gather(conn, rendition_id: int, *, mb=None, lastfm=None, setlistfm=None, gra
             if rec:
                 data.update(released=rec["first_release_date"], album=rec["album"])
         except requests.RequestException as exc:
-            log.info("MusicBrainz: %s", exc)
+            log.info("MusicBrainz: %s", _why(exc))
         try:
             if grammys is None:
                 from .fetchers.wikidata import song_grammys as grammys
             data["grammys"] = grammys(ctx["title"], ctx["artist"])
         except requests.RequestException as exc:
-            log.info("Wikidata: %s", exc)
+            log.info("Wikidata: %s", _why(exc))
         try:
-            from .fetchers.lastfm import LastfmClient
-            top = (lastfm or LastfmClient()).top_tracks(ctx["artist"])
+            top = (ranks or _deezer_top)(ctx["artist"])
             if top:
                 data["top"] = top
         except requests.RequestException as exc:
-            log.info("Last.fm: %s", exc)
+            log.info("Deezer: %s", _why(exc))
         _put(conn, "song", key, data)
     if ctx["mbid"] and ctx["tour"]:
         tkey = f"{ctx['mbid']}|{ctx['tour']}"
@@ -126,7 +144,7 @@ def gather(conn, rendition_id: int, *, mb=None, lastfm=None, setlistfm=None, gra
                     _put(conn, "tour", tkey, [{"date": s["date"].isoformat(), "songs": s["songs"]}
                                               for s in client.tour_setlists(ctx["mbid"], ctx["tour"])])
             except requests.RequestException as exc:
-                log.info("setlist.fm: %s", exc)
+                log.info("setlist.fm: %s", _why(exc))
     return for_clip(conn, rendition_id)
 
 
@@ -160,10 +178,12 @@ def for_clip(conn, rendition_id: int, today: date | None = None) -> dict:
     g = song.get("grammys") or {}
     if g.get("won"):
         out["grammy_won"] = g["won"][0]
+        out["grammy_wins"] = len(g["won"])
     elif g.get("nominated"):
         out["grammy_nominated"] = g["nominated"][0]
-    if song.get("top"):
-        ranks = [i for i, t in enumerate(song["top"], 1) if _norm(t) == want]
+    if song.get("top") and _base(ctx["title"]):
+        base = _base(ctx["title"])  # "SONG (from X)", "SONG - Remastered": the same song
+        ranks = [i for i, t in enumerate(song["top"], 1) if _base(t) == base]
         if ranks and ranks[0] <= TOP_BIGGEST:
             out["top_rank"] = ranks[0]
         elif (not ranks or ranks[0] > TOP_UNDERRATED) and len(song["top"]) >= TOP_UNDERRATED:

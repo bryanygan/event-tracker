@@ -140,17 +140,18 @@ def insight_overlays(f: dict) -> list[dict]:
             if w else f"{s} came out that week and {a} played it live")
     if i.get("grammy_won"):
         g = i["grammy_won"]
-        add("grammy", "Wikidata", f"can you believe {s} won a grammy?!")
+        n = i.get("grammy_wins") or 1
+        add("grammy", "Wikidata", f"can you believe {s} won {'a grammy' if n == 1 else f'{n} grammys'}?!")
         add("grammy_live", "Wikidata", f"the grammy-winning {s}, live" + (f" ({g['year']} win)" if g.get("year") else ""))
     elif i.get("grammy_nominated"):
         add("grammy_nom", "Wikidata", f"{s} got a grammy nomination and this is why")
     if i.get("top_rank") == 1:
-        add("biggest", "Last.fm", f"{s} is {a}'s biggest song and you could feel it")
+        add("biggest", "Deezer", f"{s} is {a}'s biggest song and you could feel it")
     elif i.get("top_rank"):
-        add("big", "Last.fm", f"{s} is one of {a}'s biggest songs and it showed")
+        add("big", "Deezer", f"{s} is one of {a}'s biggest songs and it showed")
     if i.get("underrated"):
-        add("underrated", "Last.fm", f"{s} is definitely one of {a}'s most underrated songs")
-        add("underrated_talk", "Last.fm", f"nobody talks about {s} enough")
+        add("underrated", "Deezer", f"{s} is definitely one of {a}'s most underrated songs")
+        add("underrated_talk", "Deezer", f"nobody talks about {s} enough")
     t = i.get("tour")
     if i.get("first_on_tour") and t:
         add("first_on_tour", "setlist.fm", f"first time {a} performed {s} on the {t}")

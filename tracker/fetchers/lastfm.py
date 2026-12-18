@@ -73,10 +73,3 @@ class LastfmClient:
                 "listeners": int(stats["listeners"]) if stats.get("listeners") else None,
                 "playcount": int(stats["playcount"]) if stats.get("playcount") else None,
                 "tags": [t["name"] for t in (a.get("tags") or {}).get("tag", [])][:5]}
-
-    def top_tracks(self, artist: str, limit: int = 50) -> list[str] | None:
-        """The artist's most-played songs on Last.fm, most first (track titles), or None if it doesn't know them."""
-        body = self._get("artist.gettoptracks", artist=artist, limit=limit, autocorrect=1)
-        tracks = ((body or {}).get("toptracks") or {}).get("track")
-        return [t["name"] for t in tracks if t.get("name")] if tracks else None
-

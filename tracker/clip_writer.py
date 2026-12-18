@@ -85,7 +85,7 @@ def _facts(card_facts: dict) -> dict:
                              "feature": "the artist is performing their feature verse on someone else's song",
                              "guest": "the song's artist came out as a guest to perform it"}[rel]
     ins = card_facts.get("insights") or {}
-    said = {k: ins[k] for k in ("release_year", "age_years", "album", "grammy_won", "grammy_nominated", "tour",
+    said = {k: ins[k] for k in ("release_year", "age_years", "album", "grammy_won", "grammy_wins", "grammy_nominated", "tour",
                                 "first_on_tour", "back_after", "tour_plays", "tour_shows", "opened", "closed")
             if ins.get(k)}
     if said:

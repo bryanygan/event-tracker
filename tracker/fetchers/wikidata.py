@@ -1,42 +1,70 @@
-"""Awards a song won or was nominated for, from Wikidata (Post from Archive's insights). No key; one SPARQL query.
+"""Grammys a song won or was nominated for, from Wikidata (Post from Archive's insights). No key.
 
-Only a song whose English label is exactly the title and whose performer's English label is exactly the artist:
-a near miss returns nothing rather than another song's Grammy.
+Three quick calls to Wikidata's own API (its SPARQL service timed out on exactly the songs with awards): search items
+by the title, keep the ones whose English label is the title and whose performer's English label is the artist
+(ignoring case), then read the labels of their "award received" (P166) and "nominated for" (P1411) values. A near
+miss returns nothing rather than another song's Grammy.
 """
 from __future__ import annotations
 
 import requests
 
-URL = "https://query.wikidata.org/sparql"
+API = "https://www.wikidata.org/w/api.php"
 UA = "PhillyEventsTracker/0.1 ( https://github.com/bryanygan/event-tracker )"
 
-QUERY = """SELECT DISTINCT ?kind ?awardLabel ?year WHERE {
-  VALUES ?title { %(title)s }
-  VALUES ?name { %(artist)s }
-  ?song rdfs:label ?title; wdt:P175 ?performer.
-  ?performer rdfs:label ?name.
-  { ?song p:P166 ?st. ?st ps:P166 ?award. BIND("won" AS ?kind) }
-  UNION { ?song p:P1411 ?st. ?st ps:P1411 ?award. BIND("nominated" AS ?kind) }
-  OPTIONAL { ?st pq:P585 ?t. BIND(YEAR(?t) AS ?year) }
-  ?award rdfs:label ?awardLabel. FILTER(LANG(?awardLabel) = "en" && CONTAINS(?awardLabel, "Grammy"))
-} LIMIT 50"""
+
+def _get(session, **params) -> dict:
+    r = (session or requests).get(API, params={"format": "json", **params}, headers={"User-Agent": UA}, timeout=20)
+    r.raise_for_status()
+    return r.json()
 
 
-def _lit(s: str) -> str:
-    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"@en'
+def _entities(session, ids: list[str], props: str) -> dict:
+    out: dict = {}
+    for i in range(0, len(ids), 50):
+        out.update(_get(session, action="wbgetentities", ids="|".join(ids[i:i + 50]), props=props,
+                        languages="en").get("entities", {}))
+    return out
+
+
+def _label(e: dict) -> str:
+    return (((e or {}).get("labels") or {}).get("en") or {}).get("value", "")
+
+
+def _values(e: dict, prop: str) -> list[tuple[str, int | None]]:
+    """(item id, year) for each statement of prop (year from its point-in-time qualifier P585)."""
+    out = []
+    for st in (e.get("claims") or {}).get(prop, []):
+        v = ((st.get("mainsnak") or {}).get("datavalue") or {}).get("value") or {}
+        if not v.get("id"):
+            continue
+        t = (((st.get("qualifiers") or {}).get("P585") or [{}])[0].get("datavalue") or {}).get("value", {}).get("time")
+        out.append((v["id"], int(t[1:5]) if t and t[1:5].isdigit() else None))
+    return out
 
 
 def song_grammys(title: str, artist: str, session: requests.Session | None = None) -> dict:
     """{"won": [{"award", "year"}], "nominated": [...]}; a win isn't listed again as a nomination."""
-    q = QUERY % {"title": _lit(title), "artist": _lit(artist)}
-    r = (session or requests).get(URL, params={"query": q, "format": "json"},
-                                  headers={"User-Agent": UA, "Accept": "application/sparql-results+json"}, timeout=30)
-    r.raise_for_status()
+    found = _get(session, action="wbsearchentities", search=title, language="en", type="item", limit=20)
+    ids = [x["id"] for x in found.get("search", [])]
+    if not ids:
+        return {"won": [], "nominated": []}
+    items = _entities(session, ids, "labels|claims")
+    songs = [e for e in items.values() if _label(e).casefold() == title.casefold() and _values(e, "P175")]
+    if not songs:
+        return {"won": [], "nominated": []}
+    linked = {pid for e in songs for prop in ("P175", "P166", "P1411") for pid, _ in _values(e, prop)}
+    labels = {k: _label(v) for k, v in _entities(session, sorted(linked), "labels").items()}
     out: dict[str, list[dict]] = {"won": [], "nominated": []}
-    for b in r.json().get("results", {}).get("bindings", []):
-        item = {"award": b["awardLabel"]["value"], "year": int(b["year"]["value"]) if "year" in b else None}
-        if item not in out[b["kind"]["value"]]:
-            out[b["kind"]["value"]].append(item)
+    for e in songs:
+        if artist.casefold() not in {labels.get(p, "").casefold() for p, _ in _values(e, "P175")}:
+            continue
+        for prop, kind in (("P166", "won"), ("P1411", "nominated")):
+            for aid, year in _values(e, prop):
+                name = labels.get(aid, "")
+                item = {"award": name, "year": year}
+                if "Grammy" in name and item not in out[kind]:
+                    out[kind].append(item)
     won = {x["award"] for x in out["won"]}
     out["nominated"] = [x for x in out["nominated"] if x["award"] not in won]
     return out

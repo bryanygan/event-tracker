@@ -30,12 +30,8 @@ class FakeMB:
         return self.rec
 
 
-class FakeLastfm:
-    def __init__(self, top):
-        self.top = top
-
-    def top_tracks(self, artist):
-        return self.top
+def ranks(top):
+    return lambda artist: top
 
 
 class FakeSetlistFm:
@@ -73,7 +69,7 @@ def test_a_confirmed_song_gets_lines_with_something_to_say(conn, tmp_path):
     mb = FakeMB({"first_release_date": "2019-03-01", "album": "Low Tide Hours"})
     top = [f"Song {i}" for i in range(30)]  # Night Swim isn't in their 30 most played: underrated
     won = {"won": [{"award": "Grammy Award for Best Rock Song", "year": 2021}], "nominated": []}
-    song_insights.gather(conn, rid, mb=mb, lastfm=FakeLastfm(top), grammys=lambda t, a: won,
+    song_insights.gather(conn, rid, mb=mb, ranks=ranks(top), grammys=lambda t, a: won,
                          setlistfm=FakeSetlistFm(tour({"2024-05-01"})))
     ins = song_insights.for_clip(conn, rid, today=date(2026, 12, 18))
     assert ins["age_years"] == 7 and ins["release_year"] == 2019 and ins["album"] == "Low Tide Hours"
@@ -93,7 +89,7 @@ def test_a_confirmed_song_gets_lines_with_something_to_say(conn, tmp_path):
     assert "Velvet Static - Night Swim (from Low Tide Hours, 2019) live in 2024" in card["descriptions"]
 
     # cached: a second gather asks nobody
-    song_insights.gather(conn, rid, mb=mb, lastfm=FakeLastfm(top), grammys=lambda t, a: won,
+    song_insights.gather(conn, rid, mb=mb, ranks=ranks(top), grammys=lambda t, a: won,
                          setlistfm=FakeSetlistFm([]))
     assert mb.calls == 1
 
@@ -106,7 +102,7 @@ def test_no_line_without_data_behind_it(conn, tmp_path):
         raise requests.RequestException("down")
     mb = FakeMB(None)
     top = ["Static Bloom", "Glass Hour"]  # their most played, but only 2 known: no "underrated" call either way
-    song_insights.gather(conn, rid, mb=mb, lastfm=FakeLastfm(top), grammys=down,
+    song_insights.gather(conn, rid, mb=mb, ranks=ranks(top), grammys=down,
                          setlistfm=FakeSetlistFm(tour({"2024-04-01", "2024-04-02", "2024-04-03", "2024-04-04",
                                                        "2024-04-05", "2024-04-06", "2024-04-07", "2024-05-01"},
                                                       song="Static Bloom")))
@@ -122,7 +118,7 @@ def test_back_after_a_run_of_shows_without_it_and_fresh_songs(conn, tmp_path):
     card = night(conn, tmp_path)
     rid = card["rendition_id"]
     song_insights.gather(conn, rid, mb=FakeMB({"first_release_date": "2024-04-10", "album": None}),
-                         lastfm=FakeLastfm(None), grammys=lambda t, a: {"won": [], "nominated": []},
+                         ranks=ranks(None), grammys=lambda t, a: {"won": [], "nominated": []},
                          setlistfm=FakeSetlistFm(tour({"2024-04-01", "2024-05-01"})))
     ins = song_insights.for_clip(conn, rid, today=date(2024, 6, 1))
     assert ins["back_after"] == 6 and ins["weeks_old_at_show"] == 3 and "age_years" not in ins
@@ -134,5 +130,5 @@ def test_back_after_a_run_of_shows_without_it_and_fresh_songs(conn, tmp_path):
 def test_an_unconfirmed_song_has_no_insights(conn, tmp_path):
     card = night(conn, tmp_path)
     clips.decide_song(conn, card["moment_id"], False, rewrite=False)
-    assert song_insights.gather(conn, card["rendition_id"], mb=FakeMB(None), lastfm=FakeLastfm(None),
+    assert song_insights.gather(conn, card["rendition_id"], mb=FakeMB(None), ranks=ranks(None),
                                 grammys=lambda t, a: {}, setlistfm=FakeSetlistFm([])) == {}
