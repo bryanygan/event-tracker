@@ -335,3 +335,5 @@
 - One MusicBrainz client per process: a new client per item doesn't share the 1 request/s spacing and gets 503s.
 - Photos access (osxphotos) belongs to the app you type in: a script the agent opens in Terminal via osascript still
   gets 'auth_status = 2' (denied). The user has to start batch.sh in Terminal themselves.
+- Editing the PC's .env with PowerShell 5 Set-Content -Encoding utf8 adds a BOM (breaks the first key if it isn't a
+  comment). Edit it with Python instead, or strip the BOM after.
