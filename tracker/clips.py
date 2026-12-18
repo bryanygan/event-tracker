@@ -119,8 +119,11 @@ def _ffmpeg(args: list[str], seconds: float, progress=None) -> None:
             raise MediaError("took too long")
         if p.returncode:
             err.seek(0)
-            log.warning("ffmpeg failed: %s", err.read().decode(errors="replace")[-800:])
-            raise MediaError("ffmpeg failed")
+            tail = err.read().decode(errors="replace")[-800:]
+            log.warning("ffmpeg failed: %s", tail)
+            exc = MediaError("ffmpeg failed")
+            exc.detail = " / ".join(x for x in tail.strip().splitlines()[-2:])  # for the job's note
+            raise exc
 
 
 def probe(path: Path) -> dict:
@@ -806,7 +809,7 @@ def artist_search(conn, moment_id: int, q: str, limit: int = 8) -> list[dict]:
 # --- export ------------------------------------------------------------------------------------------------------
 
 def export(conn, moment_id: int, start_ms: int | None = None, end_ms: int | None = None, *, record: bool = True,
-           progress=None) -> dict:
+           progress=None, notes: list | None = None) -> dict:
     """The clean clip for this range, cut from the full-quality file. Made once per range, then reused.
     Accurate start (re-encoded, not keyframe-snapped), original sound and size, no metadata, no overlay.
     progress(0-1), if given, hears how far the cut is."""
@@ -842,8 +845,10 @@ def export(conn, moment_id: int, start_ms: int | None = None, end_ms: int | None
         elif hardware and config.ARCHIVE_ENCODER != "software":
             try:
                 cut(hardware)
-            except MediaError:
-                log.warning("hardware encoder failed; cutting in software")
+            except MediaError as exc:
+                log.warning("hardware encoder failed; cutting in software: %s", getattr(exc, "detail", exc))
+                if notes is not None:
+                    notes.append(f"Quick Sync failed ({getattr(exc, 'detail', exc)}); cut in software")
                 cut(software)
         else:
             cut(software)
@@ -871,7 +876,7 @@ JOB_KEEP_SECONDS = 3600
 
 
 def _job_view(job: dict) -> dict:
-    return {k: job[k] for k in ("id", "state", "progress", "elapsed", "result", "error")} | {
+    return {k: job[k] for k in ("id", "state", "progress", "elapsed", "result", "error", "notes")} | {
         "elapsed": round(time.monotonic() - job["t0"], 1)}
 
 
@@ -879,7 +884,7 @@ def start_export(moment_id: int, start_ms: int | None = None, end_ms: int | None
     """Start cutting this range; poll export_job(id) for {state: waiting|cutting|done|failed, progress 0-1, result}.
     connect: where the cut's own connection comes from (a test's database); a new one by default."""
     job = {"id": uuidlib.uuid4().hex, "state": "waiting", "progress": 0.0, "elapsed": 0, "result": None,
-           "error": None, "t0": time.monotonic()}
+           "error": None, "notes": [], "t0": time.monotonic()}
 
     def tick(p: float) -> None:
         job["progress"] = round(p, 3)
@@ -890,7 +895,7 @@ def start_export(moment_id: int, start_ms: int | None = None, end_ms: int | None
                 conn = connect() if connect else db.connect()
                 try:
                     job["state"] = "cutting"
-                    job["result"] = export(conn, moment_id, start_ms, end_ms, progress=tick)
+                    job["result"] = export(conn, moment_id, start_ms, end_ms, progress=tick, notes=job["notes"])
                     try:
                         prune_exports(conn)
                     except OSError as exc:

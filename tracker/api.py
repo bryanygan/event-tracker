@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import threading
 import time
 from collections import Counter
@@ -31,6 +32,26 @@ from .scoring import upcoming_events
 
 log = logging.getLogger(__name__)
 app = FastAPI(title="Philly Events Tracker")
+
+
+def _log_to_file() -> None:
+    """The dashboard runs windowless (pythonw): keep the tracker's warnings in logs/api.log (a cut that fell back to
+    software, a fetch that failed), or they're lost."""
+    from logging.handlers import RotatingFileHandler
+    pkg = logging.getLogger("tracker")
+    if any(isinstance(h, RotatingFileHandler) for h in pkg.handlers):
+        return
+    config.LOG_DIR.mkdir(parents=True, exist_ok=True)
+    h = RotatingFileHandler(config.LOG_DIR / "api.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8")
+    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    h.setLevel(logging.WARNING)
+    pkg.addHandler(h)
+    if pkg.level == logging.NOTSET or pkg.level > logging.WARNING:
+        pkg.setLevel(logging.WARNING)
+
+
+if sys.stderr is None or Path(sys.executable).stem.lower() == "pythonw":  # the scheduled task: no console at all
+    _log_to_file()
 DIST = config.ROOT / "dashboard" / "dist"
 
 # This API is only for the dashboard on this PC. Without these checks any website open in your browser could

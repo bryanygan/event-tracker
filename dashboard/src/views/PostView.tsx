@@ -284,7 +284,7 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
     const resume = scrubbing.current?.resume
     scrubbing.current = null
     if (!v) return
-    if (grab !== 'head') v.currentTime = e.start / 1000  // after trimming: play from the new start
+    if (grab !== 'head') seek(e.start)  // after trimming: back to the new start
     if (resume && (grab !== 'head' || full || (v.currentTime >= e.start / 1000 && v.currentTime < e.end / 1000))) {
       v.play().catch(() => {})
     }
@@ -475,11 +475,11 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
             </div>
           </div>
         )}
-        {f.artist && f.bill && f.bill.length > 1 && !who && (
-          <button className="link small" onClick={() => setWho(true)}>Not {f.artist}?</button>
-        )}
         {f.artist && (
           <div className="with-row">
+            {f.bill && f.bill.length > 1 && !who && (
+              <button className="link small" onClick={() => setWho(true)}>Not {f.artist}?</button>
+            )}
             {(f.with ?? []).map((a) => (
               <button key={a} className={pending === `w:${a}` ? 'chip pending' : 'chip on'} disabled={pending !== null}
                       onClick={() => removeArtist(a)} aria-label={`Remove ${a} from this clip`}>

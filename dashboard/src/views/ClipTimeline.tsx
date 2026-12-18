@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react'
 
 // The trim timeline on a clip card: drag the playhead to look around, drag the start / end handles to set the range.
-// Built for a thumb on an iPhone: the whole bar is the touch target (a tap seeks), the nearest handle within reach
-// wins over the playhead, and the bar doesn't scroll the page while you drag (touch-action: none). A long recording
+// Built for a thumb on an iPhone: the whole bar is the touch target (a tap seeks), the top of the bar moves the
+// playhead and lower down the nearest handle within reach is grabbed, and the bar doesn't scroll the page while you drag (touch-action: none). A long recording
 // is shown zoomed in around the range so a few pixels aren't whole seconds; the zoom is fixed while you drag.
 
 type Grab = 'start' | 'end' | 'head'
 const REACH_PX = 26          // how close a touch has to be to grab a handle
+const HEAD_ZONE = 0.4        // the top 40% of the bar is the playhead's, whatever's near
 const MIN_LEN = 500          // shortest range, ms
 const ZOOM_OVER_MS = 45_000  // longer than this: zoomed in around the range by default
 
@@ -54,12 +55,13 @@ export default function ClipTimeline({ duration, start, end, now, onRange, onSee
     const r = track.current!.getBoundingClientRect()
     const x = ev.clientX - r.left
     const at = (ms: number) => ((ms - lo) / span) * r.width
-    const near = ([['start', at(start)], ['end', at(end)]] as [Grab, number][])
+    // the top of the bar (where the playhead's knob is) always moves the playhead; lower down, the nearest handle
+    const near = ev.clientY - r.top < r.height * HEAD_ZONE ? [] : ([['start', at(start)], ['end', at(end)]] as [Grab, number][])
       .map(([g, px]) => [g, Math.abs(px - x)] as [Grab, number])
       .filter(([, d]) => d <= REACH_PX)
       .sort((a, b) => a[1] - b[1])
     const g: Grab = near[0]?.[0] ?? 'head'
-    ev.currentTarget.setPointerCapture(ev.pointerId)
+    try { ev.currentTarget.setPointerCapture(ev.pointerId) } catch { /* the drag still works while over the bar */ }
     ev.preventDefault()
     setFrozen([lo, hi]); setGrab(g); onScrub(true, g)
     if (g === 'head') apply('head', msAt(ev.clientX))
@@ -67,13 +69,13 @@ export default function ClipTimeline({ duration, start, end, now, onRange, onSee
   const move = (ev: React.PointerEvent<HTMLDivElement>) => { if (grab) apply(grab, msAt(ev.clientX)) }
   const up = (ev: React.PointerEvent<HTMLDivElement>) => {
     if (!grab) return
-    if (ev.currentTarget.hasPointerCapture(ev.pointerId)) ev.currentTarget.releasePointerCapture(ev.pointerId)
+    try { ev.currentTarget.releasePointerCapture(ev.pointerId) } catch { /* not captured */ }
     const g = grab
     setGrab(null); setFrozen(null); onScrub(false, g)
   }
 
   return (
-    <div className="timeline">
+    <div className="clip-tl">
       <div className={`tl-track${grab ? ' dragging' : ''}`} ref={track} onPointerDown={down} onPointerMove={move}
            onPointerUp={up} onPointerCancel={up} role="slider" aria-label="Playhead and trim range"
            aria-valuemin={0} aria-valuemax={duration} aria-valuenow={Math.round(now)}
