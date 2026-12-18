@@ -458,3 +458,10 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   in each batch, or `python -m tracker.song_insights backfill`. A failed source is retried after a day.
 - 15 confirmed songs so far; 14 have insights. Tour insights wait on a setlist.fm key on the PC (only the Mac has
   one). Stream counts: no free source (Spotify's API only has 0-100 popularity).
+
+## 2026-12-18 — Batches 4 and 5
+
+- Batch 4: 68 new (after the disk-full fix). Batch 5: 54 new; its first import hit 'database is locked' (the 3:30 PM
+  pipeline held the db > 30 s), so batches now connect with LOCK_WAIT_SECONDS = 600. Gemini total $7.01 of $10.
+- Only 12 short clips (5-9 s, 2 nights) are left on confirmed nights: more need confirming in My shows.
+- Song insights: setlist.fm key now on the PC; tour lines live, plus 'played it at all N shows' for staples.
