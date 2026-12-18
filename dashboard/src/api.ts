@@ -493,7 +493,7 @@ export type ClipActionBody = { action: ClipActionKind; start_ms?: number; end_ms
 export type ClipActionRow = { id: number; moment_id: number; action: string; undone_at: string | null }
 export type ClipExport = { export_id: number; url: string; bytes: number; seconds: number }
 export type ExportJob = { id: string; state: 'waiting' | 'cutting' | 'done' | 'failed'; progress: number; elapsed: number
-  result: ClipExport | null; error: string | null }
+  result: ClipExport | null; error: string | null; notes: string[] }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...init })

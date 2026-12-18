@@ -429,7 +429,7 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
       }
       const name = `${c.facts.artist ?? 'concert'} ${c.facts.year ?? ''}`.trim() + '.mp4'
       const file = new File(parts, name, { type: 'video/mp4' })
-      say({ text: `Clip ready (${out.seconds}s). Saving it doesn't mark it posted.` })
+      say({ text: `Clip ready (${out.seconds}s). Saving it doesn't mark it posted.${job.notes?.length ? ` (${job.notes[0]})` : ''}` })
       // 3. Share sheet first: on iPhone it has "Save Video", which goes straight to Photos. Else a download.
       if (navigator.canShare?.({ files: [file] })) {
         await share(file)
