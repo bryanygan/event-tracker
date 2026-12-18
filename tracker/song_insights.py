@@ -97,10 +97,28 @@ def _context(conn, rendition_id: int) -> dict | None:
 
 # --- lookups -------------------------------------------------------------------------------------------------------
 
+_clients: dict = {}
+
+
+def _client(kind: str):
+    """One client per source for the whole process, so each one's request spacing holds across songs (a new
+    MusicBrainz client per song got 503s)."""
+    if kind not in _clients:
+        if kind == "mb":
+            from .fetchers.musicbrainz import MusicBrainzClient
+            _clients[kind] = MusicBrainzClient()
+        elif kind == "setlistfm":
+            from .fetchers.setlistfm import SetlistFmClient
+            _clients[kind] = SetlistFmClient()
+        else:
+            from .fetchers.deezer import DeezerClient
+            _clients[kind] = DeezerClient()
+    return _clients[kind]
+
+
 def _deezer_top(artist: str) -> list[str] | None:
     """The artist's most popular songs on Deezer, most first (Last.fm's top tracks now need a paid key)."""
-    from .fetchers.deezer import DeezerClient
-    client = DeezerClient()
+    client = _client("deezer")
     found = client.find_artist(artist)
     return [t["title"] for t in client.top_tracks(found["id"], limit=50)] if found else None
 
@@ -112,10 +130,10 @@ def gather(conn, rendition_id: int, *, mb=None, ranks=None, setlistfm=None, gram
         return {}
     key = _song_key(ctx["artist"], ctx["title"])
     if force or _get(conn, "song", key, SONG_TTL_DAYS) is None:
-        data: dict = {}
+        data: dict = dict(_get(conn, "song", key) or {})  # a source that fails now keeps what it said last time
         try:
-            from .fetchers.musicbrainz import MusicBrainzClient
-            rec = (mb or MusicBrainzClient()).find_recording(ctx["artist"], ctx["title"])
+            rec = (mb or _client("mb")).find_recording(ctx["artist"], ctx["title"])
+            data.pop("released", None), data.pop("album", None)
             if rec:
                 data.update(released=rec["first_release_date"], album=rec["album"])
         except requests.RequestException as exc:
@@ -138,8 +156,7 @@ def gather(conn, rendition_id: int, *, mb=None, ranks=None, setlistfm=None, gram
         running = (date.today() - ctx["show_date"]).days < 365
         if force or _get(conn, "tour", tkey, TOUR_TTL_DAYS if running else SONG_TTL_DAYS) is None:
             try:
-                from .fetchers.setlistfm import SetlistFmClient
-                client = setlistfm or SetlistFmClient()
+                client = setlistfm or _client("setlistfm")
                 if client.configured:
                     _put(conn, "tour", tkey, [{"date": s["date"].isoformat(), "songs": s["songs"]}
                                               for s in client.tour_setlists(ctx["mbid"], ctx["tour"])])
