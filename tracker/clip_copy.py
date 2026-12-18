@@ -160,6 +160,9 @@ def insight_overlays(f: dict) -> list[dict]:
         add("back_after", "setlist.fm", f"{a} brought {s} back after {i['back_after']} shows without it")
     if i.get("tour_plays") and t:
         add("rare", "setlist.fm", f"{a} only played {s} at {i['tour_plays']} of {i['tour_shows']} shows on the {t}")
+    if i.get("every_show") and t:
+        add("every_show", "setlist.fm", f"{a} played {s} at all {i['every_show']} shows on the {t}")
+        add("staple", "setlist.fm", f"{s} didn't miss a single night of the {t}")
     if i.get("opened"):
         add("opened", "setlist", f"{a} opened the show with {s}")
     if i.get("closed"):

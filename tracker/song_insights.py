@@ -241,6 +241,8 @@ def for_clip(conn, rendition_id: int, today: date | None = None) -> dict:
                 out["back_after"] = gap
         if len(full) >= RARE_MIN_SHOWS and len(played) / len(full) <= RARE_MAX_SHARE:
             out["tour_plays"], out["tour_shows"] = len(played), len(full)
+        elif len(full) >= RARE_MIN_SHOWS and len(played) == len(full):
+            out["every_show"] = len(full)  # a staple: in every setlist logged for the tour
     return out
 
 

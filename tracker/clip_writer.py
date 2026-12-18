@@ -86,7 +86,7 @@ def _facts(card_facts: dict) -> dict:
                              "guest": "the song's artist came out as a guest to perform it"}[rel]
     ins = card_facts.get("insights") or {}
     said = {k: ins[k] for k in ("release_year", "age_years", "album", "grammy_won", "grammy_wins", "grammy_nominated", "tour",
-                                "first_on_tour", "back_after", "tour_plays", "tour_shows", "opened", "closed")
+                                "first_on_tour", "back_after", "tour_plays", "tour_shows", "every_show", "opened", "closed")
             if ins.get(k)}
     if said:
         keep["song_facts"] = said  # verified (MusicBrainz, Wikidata, setlist.fm): usable in a line

@@ -154,3 +154,13 @@ def test_a_source_that_was_down_is_asked_again_the_next_day(conn, tmp_path):
     assert song_insights.gather(conn, rid, mb=ok, **kw)["release_year"] == 2019
     stored = json.loads(conn.execute("SELECT data FROM song_insights WHERE kind='song'").fetchone()[0])
     assert "incomplete" not in stored
+
+
+def test_a_song_in_every_setlist_of_the_tour_is_a_staple(conn, tmp_path):
+    card = night(conn, tmp_path, song="Glass Hour")  # in all ten full setlists
+    rid = card["rendition_id"]
+    song_insights.gather(conn, rid, mb=FakeMB(None), ranks=ranks(None), grammys=lambda t, a: {"won": [], "nominated": []},
+                         setlistfm=FakeSetlistFm(tour(set())))
+    assert song_insights.for_clip(conn, rid)["every_show"] == 10
+    texts = [o["text"] for o in clips._card(conn, card["moment_id"])["overlays"]]
+    assert "Velvet Static played Glass Hour at all 10 shows on the Glass Tour" in texts
