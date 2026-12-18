@@ -8,8 +8,8 @@
 # 1. the PC picks the next videos (confirmed nights, not imported yet, favorites/edits/longest first, turns across
 #    nights): tracker.clip_batch pick
 # 2. Photos exports them here, downloading from iCloud as needed (scripts/mac/export_clips.py)
-# 3. send_to_pc.sh copies them (resumable), then the PC imports them, runs song ID, Gemini moments, clip lines and
-#    pre-cuts, and deletes its batch copy once each file is safely in its media folder
+# 3. send_to_pc.sh copies them (resumable), then the PC imports them, runs song ID, Gemini moments and clip lines,
+#    and deletes its batch copy once each file is safely in its media folder
 # 4. if every file made it, this Mac's copy is deleted too
 # Everything stays in data/archive/ (git-ignored). Safe to stop and --resume at any step.
 set -euo pipefail
@@ -35,6 +35,12 @@ dir=data/archive/incoming/$name
 
 echo "== exporting from Photos into $dir (iCloud downloads can take a while)..."
 caffeinate -i "$PY" scripts/mac/export_clips.py --out "$dir" --download --uuids-file data/archive/${name}_uuids.txt
+got=$(find "$dir" -type f ! -name '.*' 2>/dev/null | wc -l | tr -d ' ')
+if (( got == 0 )); then
+  echo "== nothing was exported, so nothing was sent. If it says 'authorization to use Photos', run this in Terminal"
+  echo "   yourself (System Settings > Privacy & Security > Photos lets Terminal in), then: scripts/mac/batch.sh --resume $name"
+  exit 1
+fi
 
 echo "== sending to the PC and finishing it there..."
 scripts/mac/send_to_pc.sh "$dir" run
