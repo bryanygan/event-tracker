@@ -465,3 +465,6 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   pipeline held the db > 30 s), so batches now connect with LOCK_WAIT_SECONDS = 600. Gemini total $7.01 of $10.
 - Only 12 short clips (5-9 s, 2 nights) are left on confirmed nights: more need confirming in My shows.
 - Song insights: setlist.fm key now on the PC; tour lines live, plus 'played it at all N shows' for staples.
+- 2026-12-18 night: batch 6 stopped on WinError 1392 (NTFS index corruption on C:, first logged 9:01 PM; SSD healthy).
+  Repair-Volume -SpotFix said 'Failed'; 'echo Y| chkdsk C: /spotfix' scheduled it, a restart fixed it (C: Healthy).
+  All services came back; Tailscale took ~1 h to reconnect after boot. Archive files all readable, db quick_check ok.

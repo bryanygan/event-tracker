@@ -337,3 +337,5 @@
   gets 'auth_status = 2' (denied). The user has to start batch.sh in Terminal themselves.
 - Editing the PC's .env with PowerShell 5 Set-Content -Encoding utf8 adds a BOM (breaks the first key if it isn't a
   comment). Edit it with Python instead, or strip the BOM after.
+- WinError 1392 'file or directory is corrupted' = NTFS damage: Repair-Volume -Scan, then 'echo Y| chkdsk C: /spotfix'
+  + restart (Repair-Volume -SpotFix can't schedule it for C:). API/pipeline tasks only run with Admin logged in.
