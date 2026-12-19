@@ -4,6 +4,7 @@
 #   scripts/mac/batch.sh             # the next 100 videos
 #   scripts/mac/batch.sh 50          # the next 50
 #   scripts/mac/batch.sh --resume batch-20261217-0930   # pick up an interrupted batch where it stopped
+#   for i in {1..8}; do scripts/mac/batch.sh 100 || break; done   # several in a row; stops on a problem or no room
 #
 # 1. the PC picks the next videos (confirmed nights, not imported yet, favorites/edits/longest first, turns across
 #    nights): tracker.clip_batch pick
@@ -16,6 +17,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 PY=${OSXPHOTOS_PY:-$HOME/osxphotos-venv/bin/python}
 PC_DIR=${PC_DIR:-C:/Users/Admin/Documents/events-tracker}
+PC_KEEP_GB=${PC_KEEP_GB:-15}   # free space the PC keeps after a batch
 
 if [[ ${1:-} == --resume ]]; then
   name=${2:?usage: batch.sh --resume <batch name>}
@@ -26,10 +28,20 @@ else
   echo "== picking the next $n videos on the PC..."
   ssh minipc "cd /d ${PC_DIR//\//\\} && .venv\\Scripts\\python -m tracker.clip_batch pick $n" \
     > data/archive/${name}_uuids.txt 2> data/archive/${name}_pick.txt || { grep -v -i "post-quantum\|vulnerable\|upgraded\|openssh.com" data/archive/${name}_pick.txt; exit 1; }
-  grep '^{' data/archive/${name}_pick.txt || true
+  summary=$(grep '^{' data/archive/${name}_pick.txt || true)
+  echo "$summary"
   rm -f data/archive/${name}_pick.txt
   count=$(grep -c '^[0-9A-Fa-f]' data/archive/${name}_uuids.txt || true)
-  (( count > 0 )) || { echo "nothing left to import: confirm more nights in My shows"; rm -f data/archive/${name}_uuids.txt; exit 0; }
+  (( count > 0 )) || { echo "nothing left to import: confirm more nights in My shows"; rm -f data/archive/${name}_uuids.txt; exit 1; }
+  # room on both sides first: a chain of batches stops here instead of filling a disk
+  need=$(print -r -- "$summary" | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["gb"] + 1))' 2>/dev/null || echo 0)
+  mac_free=$(df -g . | awk 'NR==2 {print $4}')
+  pc_free=$(ssh minipc "powershell -NoProfile -Command [int]((Get-PSDrive C).Free/1GB)" 2>/dev/null | tr -d '\r' | grep -E '^[0-9]+$' | tail -1)
+  if (( mac_free < need + 3 || ${pc_free:-0} < need + PC_KEEP_GB )); then
+    echo "== not enough room for ${need} GB (Mac ${mac_free} GB free, PC ${pc_free:-?} GB free, the PC keeps ${PC_KEEP_GB}): stopping"
+    rm -f data/archive/${name}_uuids.txt
+    exit 1
+  fi
 fi
 dir=data/archive/incoming/$name
 
@@ -61,3 +73,4 @@ print(f"Gemini: {g.get('analysed', 0)} analysed, {len(g.get('failed', []))} fail
       f" lines for {lines.get('written', 0)} moments; spent ${r['spent_total_usd']:.2f} of ${r['budget_usd']:.2f} so far")
 print(f"freed {r['prune']['freed_gb']} GB on the PC")
 EOF
+[[ $ok == yes ]] || exit 1  # a kept copy stops a chain of batches before the Mac fills up
