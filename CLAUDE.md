@@ -6,7 +6,8 @@ posters — tracked, scored and drafted for review. **Nothing posts automaticall
 Start every session with `docs/agent-notes/status.md` ("what exists, what's next"), then `gotchas.md`
 (mistakes already made). Check `decisions.md` before "fixing" something that looks intentional. Full index:
 [docs/agent-notes/README.md](docs/agent-notes/README.md). Update `status.md` and append to `worklog.md` at
-the end of a session.
+the end of a session, and keep the README's "Current state" table (and any section a change affects) current as
+things land.
 
 ## Layout
 
