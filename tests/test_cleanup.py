@@ -1,6 +1,7 @@
 """Deezer's genre as a check on Ticketmaster's, the Claude-sized draft limit, and redrafting old local drafts.
 Invented artist names only."""
 import json
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -113,6 +114,7 @@ def test_redraft_needs_claude(conn, monkeypatch):
 
 
 def test_draft_limit_is_larger_with_claude(conn, monkeypatch):
+    monkeypatch.setattr(llm, "model_session", nullcontext)  # count drafts without launching a local server
     for i in range(25):
         conn.execute("INSERT INTO alerts (key, kind, title, score, facts, created_at) VALUES (?,?,?,?,?,?)",
                      (f"k{i}", "new_tour", "t", i, "{}", "2026-10-01T00:00:00+00:00"))

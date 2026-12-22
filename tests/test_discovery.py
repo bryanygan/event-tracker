@@ -107,7 +107,8 @@ def test_candidates_come_with_evidence_and_skip_artists_you_follow(conn):
         discovery.decide(conn, iron["id"], "love")
 
 
-def test_momentum_needs_samples_a_base_and_two_signals(conn):
+def test_momentum_needs_samples_a_base_and_two_signals(conn, monkeypatch):
+    monkeypatch.setattr(discovery, "_now", lambda: NOW)  # keep put()'s samples inside the rolling window
     put(conn, "a", "deezer", "fans", {2: 5000, 0: 6000})  # two observations: still collecting
     put(conn, "b", "deezer", "fans", {9: 300, 5: 400, 0: 900})  # tiny base: no percentages
     put(conn, "c", "deezer", "fans", {8: 10000, 4: 10500, 0: 11000})  # ~+8.75%/week
