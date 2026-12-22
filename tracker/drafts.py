@@ -47,7 +47,14 @@ def _script_for(facts: dict) -> str | None:
 def needs_llm(facts: dict, angle: str | None) -> bool:
     """Templated formats drafted from a chosen angle need no model at all (hook, script, caption, tags
     all come from Python), so the dashboard doesn't start Ollama for them."""
-    return not (angle and _script_for(facts))
+    if (facts.get("format") or "").startswith("archive_"):
+        return False  # caption and clip instructions are always local
+    if not angle:
+        return True
+    chosen = angles.find(facts, angle)
+    if chosen and chosen.get("preview"):
+        return False
+    return not _script_for(facts)
 
 
 def _quiet(step: str, extra_generation: bool = False) -> None:
@@ -75,11 +82,17 @@ def draft_alert(conn, alert_id: int, model: str | None = None, angle: str | None
     if alert["kind"] == config.VINYL_KIND:  # researched and written by Claude (vinyl_research.py)
         from . import vinyl_research
         return vinyl_research.draft(conn, alert, facts, progress, instructions, deep=deep)
-    if music_formats.is_music(facts):
-        return _draft_music(conn, alert, facts, model, angle, progress, instructions)
     chosen = angles.find(facts, angle) if angle else None
     if angle and chosen is None:
         raise ValueError(f"no angle {angle!r} for this alert")
+    if chosen and chosen.get("preview"):
+        if instructions:
+            raise ValueError("A preview draft cannot use extra instructions")
+        out = {**chosen["preview"], "hook": chosen["hook"], "model": "template"}
+        progress("Saving the draft")
+        return _save(conn, alert, facts, out, llm.check_facts(out, facts), chosen["label"])
+    if music_formats.is_music(facts):
+        return _draft_music(conn, alert, facts, model, chosen, progress, instructions)
     facts = angles.scoped_facts(facts, chosen)  # "picks": the draft only sees (and is checked against) the picks
     edited, problems = redraft.apply(conn, facts, instructions)
     instructions = _with_labels(instructions, facts, edited)
@@ -135,13 +148,11 @@ def _with_labels(ins: dict | None, before: dict, after: dict) -> dict | None:
             "left_out": [redraft.label(s) for k, s in was.items() if k not in now]}
 
 
-def _draft_music(conn, alert, facts: dict, model: str | None, angle: str | None, progress,
+def _draft_music(conn, alert, facts: dict, model: str | None, chosen: dict | None, progress,
                  instructions: dict | None = None) -> int:
     """Music ideas (music_formats.py): roundups have a templated script (the model writes only a hook and tags,
     or nothing when you pick an angle); a story is written by the model around the status it has to state."""
-    chosen = angles.find(facts, angle) if angle else None
-    if angle and chosen is None:
-        raise ValueError(f"no angle {angle!r} for this alert")
+    angle = chosen["key"] if chosen else None
     script = music_formats.script_for(facts)
     caption = music_formats.caption_for(facts)
     if chosen and script:
@@ -182,7 +193,7 @@ def _draft_music(conn, alert, facts: dict, model: str | None, angle: str | None,
 
 def _save(conn, alert, facts: dict, out: dict, warnings: list[str], angle: str | None,
           instructions: dict | None = None) -> int:
-    if templates.comeback(facts):  # not an error, but crowd-sourced data deserves a second look
+    if templates.comeback(facts) and "onscreen" not in out:  # preview drafts don't use show history
         warnings.append(f"Verify: last Philly show {facts['history']['last_philly_show']} "
                         f"({facts['history']['last_philly_venue']}) is from setlist.fm, which is crowd-sourced")
     cur = conn.execute(
@@ -190,7 +201,7 @@ def _save(conn, alert, facts: dict, out: dict, warnings: list[str], angle: str |
                                facts, angle, instructions)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (alert["id"], facts.get("format", alert["kind"]), out["model"], out["hook"], out["script"], out["caption"],
-         " ".join(out["hashtags"]), json.dumps(llm.onscreen_lines(facts)), json.dumps(warnings), now_iso(),
+         " ".join(out["hashtags"]), json.dumps(out.get("onscreen") or llm.onscreen_lines(facts)), json.dumps(warnings), now_iso(),
          alert["facts"], angle, json.dumps(instructions) if instructions else None))
     conn.execute("UPDATE alerts SET status='drafted' WHERE id=? AND status='new'", (alert["id"],))
     conn.commit()

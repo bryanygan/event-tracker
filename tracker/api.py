@@ -358,15 +358,15 @@ def regenerate(alert_id: int, angle: str | None = None, body: DraftRequest | Non
     if row["kind"] == config.VINYL_KIND:
         return _vinyl_draft(alert_id, body)
     if angle and not angles.find(facts, angle):
-        raise HTTPException(400, f"no angle {angle!r} for this alert")
+        raise HTTPException(400, "This angle is no longer available. Refresh to see the current options.")
     try:
         instructions = redraft.validate(body.note, body.add, body.drop, facts) if body else None
     except redraft.RedraftError as exc:
         raise HTTPException(400, str(exc))
-    if instructions and angle and drafts.needs_llm(facts, angle) is False:
+    use_llm = drafts.needs_llm(facts, angle)
+    if instructions and not use_llm:
         raise HTTPException(400, "This angle is drafted from a template with no model, so notes would be ignored")
 
-    use_llm = drafts.needs_llm(facts, angle)
     provider = "claude" if llm.uses_claude() else "ollama"
     cold = use_llm and provider == "ollama" and not llm.ollama_up()
     retried = []

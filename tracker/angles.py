@@ -1,4 +1,4 @@
-"""Two to four ways to frame each video idea, built from the facts with no LLM call.
+"""Ways to frame each video idea, built from the facts with no LLM call.
 
 Each angle is a hook (correct by construction: only names, dates and counts that are in the facts),
 a one-line creative brief, a suggested video style and a call to action that fits the format. You pick
@@ -10,7 +10,7 @@ Angle keys: "news" (what's new, why now), "fan" (why fans care), "utility" (what
 """
 from __future__ import annotations
 
-from . import config, templates
+from . import config, templates, video_plans
 
 _DAY = {"Mon": "Monday", "Tue": "Tuesday", "Wed": "Wednesday", "Thu": "Thursday", "Fri": "Friday",
         "Sat": "Saturday", "Sun": "Sunday"}
@@ -32,6 +32,10 @@ def _angle(key, label, hook, pitch, style, cta) -> dict:
 
 
 def angles_for(facts: dict) -> list[dict]:
+    return _standard_angles(facts) + video_plans.plans_for(facts)
+
+
+def _standard_angles(facts: dict) -> list[dict]:
     fmt = facts.get("format")
     if fmt in config.MUSIC_KINDS:  # music ideas have their own (music_formats.py, roadmap M6)
         from . import music_formats

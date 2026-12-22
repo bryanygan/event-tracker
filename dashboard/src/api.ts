@@ -88,7 +88,12 @@ export type Poster = {
 export type ContextUsage ={ today: number; auto_today: number; cap: number; auto_cap: number; cost_today_usd: number; enabled: boolean }
 
 // Ways to frame the video, built from the facts without the model (tracker/angles.py)
-export type Angle = { key: string; label: string; hook: string; pitch: string; style: string; cta: string }
+export type Angle = {
+  key: string; label: string; hook: string; pitch: string; style: string; cta: string
+  preview?: Pick<Draft, 'script' | 'onscreen' | 'caption'> & {
+    hashtags: string[]; sources: { label: string; url: string }[]
+  }
+}
 
 export const VIDEO_STYLES = ['voiceover', 'slideshow', 'footage', 'face-to-camera', 'other'] as const
 export type VideoStyle = (typeof VIDEO_STYLES)[number]
@@ -190,9 +195,12 @@ const NICKNAMES: Record<string, string> = { sixers: '76ers', phils: 'phillies' }
 const fold = (s: string | null | undefined) =>
   (s ?? '').replace(/&/g, ' and ').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
 export function matchesSearch(e: EventRow, q: string): boolean {
-  const haystack = SEARCH_FIELDS.map((f) => fold(e[f])).join('|')
+  return matchesFields(SEARCH_FIELDS.map((f) => e[f]), q)
+}
+export function matchesFields(fields: (string | null | undefined)[], q: string): boolean {
+  const haystack = fields.map(fold).join('|')
   return q.replace(/&/g, ' and ').split(/\s+/).map(fold).filter(Boolean)
-    .map((w) => NICKNAMES[w] ?? w).every((w) => haystack.includes(w))
+    .every((w) => haystack.includes(w) || (!!NICKNAMES[w] && haystack.includes(NICKNAMES[w])))
 }
 
 // Events you add yourself (tracker/manual_events.py): every fact is yours, nothing is looked up
@@ -228,6 +236,8 @@ export type QueueItem = {
   note: string | null
   your_plays: number
   links: { label: string; url: string }[]
+  search_fields?: string[]
+  video_formats?: string[]
   draft: Pick<Draft, 'id' | 'status' | 'hook' | 'warnings' | 'facts_changes'> | null
   posts: { id: number; url: string | null; posted_at: string }[]
   score: number | null // experimental opportunity score, 0-100

@@ -95,5 +95,7 @@ def test_api_lists_angles_and_rejects_unknown(tmp_path, monkeypatch):
     detectors.save_alerts(c, [{"key": "k", "kind": "presale_soon", "title": "t", "score": 50, "facts": FACTS["presale"]}])
     c.close()
     client = TestClient(api.app)
-    assert [a["key"] for a in client.get("/api/alerts").json()[0]["angles"]] == ["comeback", "news", "fan", "utility"]
+    options = client.get("/api/alerts").json()[0]["angles"]
+    assert [a["key"] for a in options[:4]] == ["comeback", "news", "fan", "utility"]
+    assert options[4]["label"] == "No presale access" and options[4]["preview"]
     assert client.post("/api/alerts/1/draft", params={"angle": "nope"}).status_code == 400

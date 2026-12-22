@@ -20,7 +20,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import config, music, trends
+from . import config, music, trends, video_plans
 from .detectors import fmt_date
 from .drafts import draft_row
 from .scoring import upcoming_events
@@ -304,6 +304,21 @@ def evaluate_archive(alert: dict, draft: dict | None, posts: list[dict], now: da
 ACTIVE_STAGES = ("new", "shortlisted", "review", "needs_refresh", "approved", "filmed")
 
 
+def _search_fields(facts: dict, shows: list[dict]) -> list[str]:
+    """Search all listings, including the ones beyond the queue's six source links.
+    Only index public listing fields. Notes, plays and private clip data stay out.
+    """
+    rows = [facts, *shows, facts.get("record") or {}]
+    for key in ("records", "releases", "albums", "artists_to_watch", "philly_shows", "previous_releases"):
+        rows.extend(facts.get(key) or [])
+    fields = ("artist", "title", "venue", "city", "date", "genre", "support", "event_name", "release_title")
+    values = [row[k] for row in rows if isinstance(row, dict)
+              for k in fields if isinstance(row.get(k), str) and row[k]]
+    for key in ("other_artists", "headliners"):
+        values.extend(n for n in facts.get(key) or [] if isinstance(n, str))
+    return list(dict.fromkeys(values))
+
+
 def queue(conn, now: datetime | None = None, alert_id: int | None = None) -> list[dict]:
     """Every alert with its opportunity evaluation, best first (shortlisted ones on top)."""
     now = now or datetime.now(timezone.utc)
@@ -367,6 +382,8 @@ def queue(conn, now: datetime | None = None, alert_id: int | None = None) -> lis
             "format": a["facts"].get("format") or a["kind"],  # planned_for/series/format: the Calendar tab
             "your_plays": a["facts"].get("your_plays") or 0,
             "links": links[:6],
+            "search_fields": _search_fields(a["facts"], shows),
+            "video_formats": [p["label"] for p in video_plans.plans_for(a["facts"])],
             "pillar": "music" if a["kind"] in config.MUSIC_KINDS else "vinyl" if a["kind"] == config.VINYL_KIND
                       else "archive" if a["kind"] == config.ARCHIVE_KIND else "events",
             "recap_type": a["facts"].get("recap_type"),  # recaps.py; None for every other idea

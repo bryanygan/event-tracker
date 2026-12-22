@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, STATIC, type Alert, type ContextUsage, type Draft, type Job, type MusicNewsItem, type RedraftRequest, type ShowFacts,
+import { api, STATIC, type Alert, type Angle, type ContextUsage, type Draft, type Job, type MusicNewsItem, type RedraftRequest, type ShowFacts,
   type WebContext } from '../api'
 import { fmtWhen } from '../App'
 import { PostForm } from './PostsView'
@@ -185,9 +185,48 @@ function MusicNewsList({ items }: { items: MusicNewsItem[] }) {
   )
 }
 
-export function AlertCard({ alert, busy, job, onRegenerate, onStatus, onDraftChange }: {
+function AnglePicker({ angles, format, instant, disabled, draft }: {
+  angles: Angle[]; format?: string; instant: boolean; disabled: boolean; draft: (key: string) => void
+}) {
+  const [key, setKey] = useState('')
+  const options = [...angles].sort((a, b) => Number(!!b.preview) - Number(!!a.preview))
+  const angle = options.find((a) => a.key === key) ?? options.find((a) => a.label === format) ?? options[0]
+  const preview = angle.preview
+  return (
+    <div className="angle-picker">
+      <div className="angle-options" role="group" aria-label="Video angles">
+        {options.map((a) => <button key={a.key} aria-pressed={angle.key === a.key} onClick={() => setKey(a.key)}>
+          {a.label}
+        </button>)}
+      </div>
+      <div className="angle-panel">
+        <div className="angle-copy" aria-live="polite">
+          <span className="angle-label">Opening line</span>
+          <p className="angle-hook">“{angle.hook}”</p>
+          {preview ? <ScriptText text={preview.script} /> : <p>{angle.pitch}</p>}
+        </div>
+        <div className="angle-cues">
+          <span className="angle-label">{angle.style}</span>
+          {preview ? <>
+            <p>{angle.pitch}</p>
+            <span className="angle-label">On screen</span>
+            {preview.onscreen.map((line, i) => <div className="angle-screen" key={i}>{line}</div>)}
+            {preview.sources.length > 0 && <p className="small">Check {preview.sources.map((s, i) =>
+              <span key={i}>{i > 0 && ' · '}<a href={s.url} target="_blank" rel="noreferrer">{s.label} ↗</a></span>)}</p>}
+          </> : angle.cta && <p>{angle.cta}</p>}
+        </div>
+      </div>
+      {!STATIC && <div className="angle-save">
+        <button disabled={disabled} onClick={() => draft(angle.key)}>{preview ? 'Save as draft' : 'Draft this angle'}</button>
+        <span className="muted small">{preview || instant ? 'Instant · no AI call' : 'AI writes the script around this hook'}</span>
+      </div>}
+    </div>
+  )
+}
+
+export function AlertCard({ alert, busy, job, onRegenerate, onStatus, onDraftChange, explore, format }: {
   alert: Alert; busy: boolean; job: Job | null; onRegenerate: (angle?: string, notes?: RedraftRequest) => Promise<void>
-  onStatus: (s: Alert['status']) => void; onDraftChange: () => void
+  onStatus: (s: Alert['status']) => void; onDraftChange: () => void; explore?: boolean; format?: string
 }) {
   const [showOlder, setShowOlder] = useState(false)
   // Draft progress: "sending" covers the moment between the click and the server accepting the job
@@ -234,7 +273,8 @@ export function AlertCard({ alert, busy, job, onRegenerate, onStatus, onDraftCha
   const picks = ((alert.facts.picks as ShowFacts[] | undefined) ?? []).map((s) => `${s.artist}|${s.date}`)
   const [latest, ...older] = alert.drafts
   const music = MUSIC_KINDS.includes(alert.kind)
-  const sources = (alert.facts.sources as { outlet: string }[] | undefined) ?? []
+  const sources = (alert.facts.sources as { outlet: string; headline?: string; date?: string; url?: string }[] | undefined) ?? []
+  const verification = alert.facts.verification as MusicNewsItem['verification'] | undefined
   const items = ((alert.facts.releases ?? alert.facts.albums ?? alert.facts.artists_to_watch) as unknown[] | undefined) ?? []
 
   return (
@@ -254,6 +294,25 @@ export function AlertCard({ alert, busy, job, onRegenerate, onStatus, onDraftCha
       </div>
       {alert.updated_at && <p className="muted small">Facts refreshed {fmtWhen(alert.updated_at)} (new shows, cancellations or sale changes).</p>}
 
+      {alert.angles.length > 0 && (
+        <details className="angles" open={explore ?? (!latest && !NARROW)}>
+          <summary>Explore {alert.angles.length} angles</summary>
+          <AnglePicker key={format} angles={alert.angles} format={format} instant={TEMPLATED.includes(String(alert.facts.format))}
+                       disabled={busy || sending} draft={draft} />
+        </details>
+      )}
+
+      {alert.kind === 'music_story' && sources.length > 0 && (
+        <details className="web-context" open={verification === 'conflicting' || verification === 'unverified'}>
+          <summary>Check the reporting{verification && ` · ${NEWS_VERIFY[verification]}`}</summary>
+          <ul>{sources.map((s, i) => <li key={i}>
+            <strong>{s.outlet}</strong>{s.date && <span className="muted small"> · {s.date}</span>}{' '}
+            {s.url && /^https?:\/\//i.test(s.url)
+              ? <a href={s.url} target="_blank" rel="noreferrer">{s.headline || 'Read source'} ↗</a>
+              : s.headline}
+          </li>)}</ul>
+        </details>
+      )}
       {isVinyl ? <VinylFacts facts={alert.facts} open={!latest} /> : <details className="facts">
         <summary>Facts ({music
           ? alert.kind === 'music_story' ? `${sources.length} source${sources.length === 1 ? '' : 's'}` : `${items.length} listed`
@@ -282,25 +341,6 @@ export function AlertCard({ alert, busy, job, onRegenerate, onStatus, onDraftCha
       {alert.music_news && alert.music_news.length > 0 && <MusicNewsList items={alert.music_news} />}
       {!STATIC && !isVinyl && !music && shows.length > 0 && <PostersPanel alertId={alert.id} />}
 
-      {alert.angles.length > 0 && (
-        <details className="angles" open={!latest && !NARROW}>
-          <summary>Angles ({alert.angles.length}): pick one to draft from</summary>
-          {alert.angles.map((a) => (
-            <div key={a.key} className="angle">
-              <div>
-                <span className="pill">{a.label}</span> <strong>“{a.hook}”</strong>
-                <div className="muted small">{a.pitch} · {a.style} · CTA: {a.cta}</div>
-              </div>
-              {!STATIC && <button className="ghost" disabled={busy || sending} onClick={() => draft(a.key)}
-                                  title={TEMPLATED.includes(String(alert.facts.format))
-                                    ? 'templated format: drafted instantly, no model' : 'the model writes the script around this hook (~1 min)'}>
-                Draft this
-              </button>}
-            </div>
-          ))}
-        </details>
-      )}
-
       <div ref={latestRef}>
         {done === 'ok' && <div className="draft-done" role="status">✓ New draft ready</div>}
         {latest ? <DraftView key={latest.id} draft={latest} alertId={alert.id} onChange={onDraftChange} />
@@ -323,13 +363,14 @@ export function AlertCard({ alert, busy, job, onRegenerate, onStatus, onDraftCha
       )}
       <div className="actions">
         {!STATIC && <button onClick={() => draft()} disabled={busy || sending}>
-          {mine || sending ? 'Drafting…' : latest ? 'New draft' : isVinyl ? 'Research & write draft' : 'Write draft'}
+          {mine || sending ? 'Drafting…' : isVinyl ? 'Research & write draft' : alert.kind === 'archive'
+            ? 'Draft default caption' : latest ? 'New AI draft' : 'Write AI draft'}
         </button>}
         {!STATIC && story && <button className="ghost" onClick={digDeeper} disabled={busy || sending}
                                      title="adds a web search for interviews and articles (~10-20 cents), then writes a new draft">
           Dig deeper (web search)
         </button>}
-        {!STATIC && !notesOpen && <button className="ghost" onClick={() => setNotesOpen(true)} disabled={busy || sending}
+        {!STATIC && !notesOpen && alert.kind !== 'archive' && <button className="ghost" onClick={() => setNotesOpen(true)} disabled={busy || sending}
                                           title="tell the AI what to include, leave out or emphasize">
           New draft with notes…
         </button>}
@@ -369,9 +410,40 @@ function DraftProgress({ job }: { job: Job | null }) {
 function DraftView({ draft, alertId, onChange }: { draft: Draft; alertId: number; onChange: () => void }) {
   const [editing, setEditing] = useState(false)
   const [logging, setLogging] = useState(false)
-  const [fields, setFields] = useState({ hook: draft.hook, script: draft.script, caption: draft.caption, hashtags: draft.hashtags })
+  const original = { hook: draft.hook, script: draft.script, caption: draft.caption, hashtags: draft.hashtags }
+  const [fields, setFields] = useState(original)
+  const scriptRef = useRef<HTMLTextAreaElement>(null)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const spoken = [fields.hook, fields.script].filter(Boolean).join('\n\n')
+  const needsTake = /^YOUR TAKE:.*$/m.test(fields.script)
+  const seconds = Math.round(spoken.trim().split(/\s+/).length / 2.5)
+  const addTake = () => {
+    setEditing(true)
+    requestAnimationFrame(() => {
+      const field = scriptRef.current
+      const hint = field?.value.match(/^YOUR TAKE:.*$/m)
+      if (field && hint?.index !== undefined) {
+        field.focus()
+        field.setSelectionRange(hint.index, hint.index + hint[0].length)
+      }
+    })
+  }
 
-  const save = async () => { await api.updateDraft(draft.id, fields); setEditing(false); onChange() }
+  const save = async () => {
+    setSaving(true)
+    setSaveError('')
+    try {
+      await api.updateDraft(draft.id, fields)
+      setEditing(false)
+      onChange()
+    } catch (e) { setSaveError(String(e)) } finally { setSaving(false) }
+  }
+  const editActions = <>
+    <button onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+    <button className="ghost" disabled={saving} onClick={() => { setFields(original); setEditing(false); setSaveError('') }}>Cancel</button>
+    {saveError && <span role="alert" className="error-text">Couldn't save. {saveError}</span>}
+  </>
   const setStatus = async (status: Draft['status']) => { await api.updateDraft(draft.id, { status }); onChange() }
 
   const block = (label: string, key: keyof typeof fields, rows = 2) => (
@@ -381,7 +453,8 @@ function DraftView({ draft, alertId, onChange }: { draft: Draft; alertId: number
         <CopyButton text={fields[key]} />
       </div>
       {editing
-        ? <textarea rows={rows} value={fields[key]} onChange={(e) => setFields({ ...fields, [key]: e.target.value })} />
+        ? <textarea aria-label={label} ref={key === 'script' ? scriptRef : undefined} rows={rows} value={fields[key]} disabled={saving}
+                    onChange={(e) => setFields({ ...fields, [key]: e.target.value })} />
         : key === 'script' ? <ScriptText text={fields[key]} /> : <p className={key === 'hook' ? 'hook' : ''}>{fields[key]}</p>}
     </div>
   )
@@ -406,6 +479,14 @@ function DraftView({ draft, alertId, onChange }: { draft: Draft; alertId: number
       )}
       {block('Hook', 'hook')}
       {block('Script (voiceover)', 'script', 6)}
+      {!draft.format.startsWith('archive_') && fields.script && <div className="voice-tools">
+        {editing && editActions}
+        {needsTake
+          ? <>{!STATIC && !editing && <button className="ghost" onClick={addTake}>Add your take</button>}
+              <span className="muted small">Replace the YOUR TAKE line before filming.</span></>
+          : <><span className="muted small">About {seconds}s at 150 words/min, including the hook</span>
+              <CopyButton label="Copy hook + script" text={spoken} /></>}
+      </div>}
       {draft.sources && <VinylSources record={draft.sources} />}
       <div className="field">
         <div className="field-head">
@@ -421,7 +502,7 @@ function DraftView({ draft, alertId, onChange }: { draft: Draft; alertId: number
         <CopyButton label="Copy caption + tags" text={`${fields.caption}\n\n${fields.hashtags}`} />
         {STATIC ? <span className="pill">{STATUS_LABEL[draft.status]}</span> : <>
           {editing
-            ? <><button onClick={save}>Save</button><button className="ghost" onClick={() => setEditing(false)}>Cancel</button></>
+            ? editActions
             : <button className="ghost" onClick={() => setEditing(true)}>Edit</button>}
           <select value={draft.status} onChange={(e) => setStatus(e.target.value as Draft['status'])}>
             {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}

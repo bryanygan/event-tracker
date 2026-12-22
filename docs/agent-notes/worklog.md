@@ -479,3 +479,17 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   timeout scales with frame rate. Re-ran the batch on the PC (clip_batch start) for that file; it reports the
   already-pruned files as 'file missing', which is harmless.
 - Gemini still skips 1-5 videos a batch for timestamps past the end of the video ('bad range').
+
+## 2026-12-22 — Video angles and queue search
+
+- Started `feature/video-angles` at the updated archive branch. Eight formats use stored listings, sale windows,
+  release catalogs and verified release stories. The angle key fingerprints the preview so stale selections fail.
+  Existing drafts retain the full alert snapshot for change detection. Archive captions skip model startup.
+- What to post and Recaps search the full listings and filter by topic, status and video format. A single picker
+  shows the opening line, script, filming cue, overlays and available links. Added inline take editing, spoken
+  length and copy, and source links on music stories. A canceled draft edit restores the saved text.
+- The public showcase cleaner now removes queue notes, instructions, trend matches and their score explanations.
+  This applies to future exports. The live site was neither inspected nor updated.
+- Verified using synthetic data, Python tests, live and static dashboard builds and a local jsdom interaction
+  check. Installed ffmpeg and ffprobe in the ignored test environment. Fixed two tests that depended on a
+  running local model or the wall clock.

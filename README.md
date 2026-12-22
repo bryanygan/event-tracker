@@ -20,11 +20,12 @@ The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 
 ---
 
-## Current state (2026-12-21)
+## Current state (2026-12-22)
 
 | Area | State |
 |---|---|
 | Event tracking, drafts, What to post, Recaps, Posters, Vinyl, Music news | Live on `main`, running twice a day |
+| Searchable ideas and eight video formats with script previews | On `feature/video-angles`, based on `feature/concert-archive`. Requires the updated API and dashboard |
 | Post from Archive (concert footage) | Live on the PC from the `feature/concert-archive` branch, not merged yet |
 | Footage imported | ~880 videos from confirmed nights; about 1,100 more (99 GB) queued in batches of 100 |
 | Song facts on clips | Live: release year / age, album, Grammys, biggest vs underrated, opened / closed the show, tour stats |
@@ -40,7 +41,7 @@ Open http://127.0.0.1:8765 on the PC, or the same dashboard on your phone throug
 
 | Tab | What it's for |
 |---|---|
-| **What to post** | The shortlist: today's best ideas across events, music news and your own footage, each with three hook angles and a draft on click |
+| **What to post** | Search events, music news, vinyl and footage. Filter by status or format and explore angles before drafting |
 | **Post from Archive** | Your concert clips, one card at a time: play, trim, name the song, pick captions, save the clip |
 | **Recaps** | ~150 broad roundups (weeks, weekends, months, holidays, runs of nights), drafted on click |
 | **Alerts & drafts** | Everything the detectors found, with full drafts to edit and approve |
@@ -49,6 +50,33 @@ Open http://127.0.0.1:8765 on the PC, or the same dashboard on your phone throug
 | **Events** | Every upcoming show, searchable, with genre filter and "artists I listen to" |
 | **Runs** | Pipeline runs, source health and warnings |
 | **Calendar**, **Music news**, **Vinyl** | Editorial calendar; new releases and music stories; vinyl ideas from Discogs |
+
+### From a listing to a talking video
+
+1. In **What to post** or **Recaps**, search for an artist, supporting act, venue, title or note. Each word
+   can match a different field. The four status buttons filter the results. Tap the selected button again
+   to return to active ideas.
+2. Choose a format and open **Explore angles**. For example, **Same day** finds two listings on the same
+   date at different venues. Start with the choice, show the two posters, then explain the moment you would
+   hate to miss. Use the linked listings to check the details.
+3. **Save as draft** saves the preview, on-screen text, caption and hashtags for review without a model call.
+   If a listing changes the preview, refresh and review the new version. Other angles say when they use AI.
+4. **Add your take** selects the prompt in the script. Replace it with your own observation and save.
+   The estimated read time includes the hook and assumes 150 words per minute. **Copy hook + script**
+   copies the spoken text. Nothing posts automatically.
+
+| Video format | When it appears |
+|---|---|
+| Beyond the headliner | A listing names supporting acts. The script makes no claim about set order |
+| No presale access | A single show has separate presale and general sale times |
+| Free find | The listing explicitly says free |
+| Same day | Different acts at different venues on the same date |
+| One venue | Different acts at the same venue on different dates |
+| Replay test | A New Music Friday list includes two artists |
+| Release day | Two artists have upcoming releases listed for the same date |
+| Then and now | A confirmed or corroborated release story includes a previous title from the catalog |
+
+The formats use stored facts. They add no external requests, paid lookups or extra queue entries.
 
 ---
 
@@ -290,7 +318,8 @@ tracker/
                          YouTube, iTunes, Last.fm, ListenBrainz, news feeds, experiences
   store.py, scoring.py   upserts + change log; notability and taste
   detectors.py           rules that turn data into ideas
-  opportunities.py, angles.py, recaps.py, planner.py    the queue, hook angles, roundups, calendar
+  opportunities.py, angles.py, video_plans.py         the queue, hook angles and script previews
+  recaps.py, planner.py                               roundups and calendar
   templates.py, llm.py, drafts.py, redraft.py           templates, Claude/Ollama, fact checker, drafts
   news.py, music.py, catalog.py, discovery.py           music news pillar
   posters.py, instagram.py, vinyl.py                    show posters, Instagram, Vinyl tab

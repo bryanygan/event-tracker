@@ -138,10 +138,32 @@ input.grow { flex: 1; }
 .poster-missing { display: flex; align-items: center; justify-content: center; aspect-ratio: 1; border: 1px dashed var(--muted); border-radius: 8px; padding: 6px; text-align: center; }
 .web-context ul { margin: 6px 0; padding-left: 20px; }
 .web-context .sources { margin: 4px 0 8px; padding-left: 24px; overflow-wrap: anywhere; }
-.angles summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; }
-.angle { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.angles summary { cursor: pointer; color: var(--accent); font-size: 0.95rem; font-weight: 600; }
+.angle-picker { margin-top: 10px; overflow-wrap: anywhere; }
+.angle-options, .angle-save, .voice-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.angle-options button { background: var(--panel); color: var(--text); border: 1px solid var(--line); font-size: 0.9rem; border-radius: 20px; min-height: 36px; }
+.angle-options button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.angle-panel { margin: 10px 0; display: grid; grid-template-columns: 3fr 2fr; line-height: 1.5; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.angle-copy, .angle-cues { padding: 14px 16px; min-width: 0; }
+.angle-panel p { margin: 5px 0 12px; white-space: pre-line; }
+.angle-panel p:last-child { margin-bottom: 0; }
+.angle-hook { font-size: 1.18rem; font-weight: 650; line-height: 1.35; }
+.angle-cues { background: color-mix(in srgb, var(--accent) 6%, var(--panel)); font-size: 0.93rem; }
+.angle-label { color: var(--accent); font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; }
+.angle-screen { margin: 6px 0; border-left: 2px solid var(--accent); padding-left: 8px; }
+.voice-tools { margin-bottom: 14px; }
 
-.queue-counts { display: flex; flex-wrap: wrap; gap: 24px; margin-bottom: 14px; }
+.queue-counts { display: grid; grid-template-columns: repeat(4, 1fr) auto; gap: 10px; margin-bottom: 14px; }
+.queue-counts .stat { justify-content: center; padding: 10px 14px; }
+.queue-counts button.stat { color: var(--text); background: var(--panel); border-radius: 10px; border: 1px solid var(--line); align-items: flex-start; }
+.queue-counts button:hover, .angle-options button:hover { border-color: var(--accent); }
+.queue-counts button[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); border-color: var(--accent); }
+.queue-counts button[aria-pressed=true] span { color: var(--accent); font-weight: 600; }
+.queue-tools input { flex: 1 1 220px; }
+.queue-tools select, .queue-tools input { max-width: 100%; min-height: 38px; }
+.queue-card .hook-used { line-height: 1.55; margin: 8px 0; }
+.queue-card .hook-used .pill { margin: 0 4px 0 0; white-space: normal; }
+.queue-card, .angles { overflow-wrap: anywhere; }
 .stat.hot strong { color: #d97706; }
 .queue-title { font-size: 1.1rem; margin: 8px 0 4px; }
 .pill.band.strong { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
@@ -166,7 +188,19 @@ input.grow { flex: 1; }
 
 @media (max-width: 640px) {
   .stats { gap: 14px; flex-wrap: wrap; }
-  .queue-counts { gap: 14px; }
+  .queue-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .queue-counts .stat { flex-direction: row; align-items: baseline; justify-content: flex-start; gap: 8px; padding: 8px; }
+  .queue-counts button.stat { align-items: center; }
+  .queue-counts .stat strong { font-size: 1.15rem; }
+  .queue-counts div.stat { grid-column: 1 / -1; padding: 0; justify-content: center; }
+  .queue-tools input { flex-basis: 100%; }
+  .queue-tools select { flex: 1 1 130px; min-width: 0; }
+  .angle-panel { grid-template-columns: minmax(0, 1fr); }
+  .angle-copy, .angle-cues { padding: 12px; }
+  .angle-options button, .angle-save button, .queue-card .actions button { min-height: 40px; }
+  .embedded > .card { padding: 10px; }
+  .queue-card .pill { white-space: normal; }
+  .queue-card .facts { overflow-x: auto; }
   .toolbar input { min-width: 0; }
   .run-box { align-items: flex-start; }
 }

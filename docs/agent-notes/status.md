@@ -1,4 +1,11 @@
-# Status (as of 2026-12-21)
+# Status (as of 2026-12-22)
+
+## Local feature branch
+
+`feature/video-angles` builds on `feature/concert-archive`. What to post and Recaps have search, quick filters
+and eight fact-based video formats in `tracker/video_plans.py`. Save a preview without an AI call, then use
+Add your take and Copy hook + script. The API and dashboard need to be updated together. The showcase cleaner
+also strips queue notes, draft instructions and matched trend text from new exports. No live deployment this session.
 
 ## What the user wants
 
