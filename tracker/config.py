@@ -205,6 +205,31 @@ SERIES_FOR_FORMAT = {
 }
 # How often a series usually runs. The Series table marks one "behind" when its last post is older than this.
 SERIES_CADENCE_DAYS = {"Philly this weekend": 7, "Stacked month": 30}
+# These series follow a chosen video angle. A manually assigned series always wins.
+VIDEO_SERIES = {
+    "Philly, Pick One": {
+        "angles": ["Same day", "One venue"], "days": 7,
+        "closer": "A or B? Give me the matchup for next week.",
+        "premise": "Give the group chat two plans. Defend your pick, then let Philly make the call.",
+        "signature": "Put A and B on opposite sides. Reveal your vote before asking for theirs."},
+    "Small Print Sessions": {
+        "angles": ["Beyond the headliner"], "days": 7,
+        "closer": "Whose name should I zoom in on next?",
+        "premise": "Introduce someone lower on a concert bill with one song worth hearing.",
+        "signature": "Zoom in on the name. End with a song title and the full bill."},
+    "The Philly Plan B": {
+        "angles": ["No presale access", "Free find"], "days": 7,
+        "closer": "What Philly plan do you need a backup for?",
+        "premise": "Give fans an option when a code or the ticket price gets in the way.",
+        "signature": "Freeze the listing on the date, place and next step so viewers can save it."},
+    "Ride Home Radio": {
+        "angles": ["Replay test", "Release day", "Then and now"], "days": 7,
+        "closer": "What gets the next ride home?",
+        "premise": "Make a listening choice personal with a detail people can hear for themselves.",
+        "signature": "Put each title on screen and end with the one you'd queue first."},
+}
+SERIES_BY_ANGLE = {label: name for name, spec in VIDEO_SERIES.items() for label in spec["angles"]}
+SERIES_CADENCE_DAYS.update({name: spec["days"] for name, spec in VIDEO_SERIES.items()})
 
 # --- Posted videos (tracker/posts.py) ---
 # A group (a format, a video style) needs this many posts with numbers at the same age before the
@@ -420,7 +445,19 @@ WEEKEND_MAX_GAMES = 2             # the music weekend roundup keeps at most this
 # M0 (a week of these feeds, 2026-10-23..30) dropped: Uproxx (its terms bar robots and offline readers), Rated R&B
 # and Line of Best Fit (no headline about your artists all week). Dropped sources keep their articles.
 NEWS_TERMS_CHECKED = "robots.txt allows the feed, crawl-delay <= 10 s (checked 2026-10-23)"
+RESEARCH_FEEDS = {
+    "wxpn": {"name": "WXPN", "url": "https://xpn.org/feed/", "focus": "Philly music", "poll_minutes": 120},
+    "philly-things": {"name": "Philadelphia Magazine", "url": "https://www.phillymag.com/things-to-do/feed/",
+                      "focus": "Local plans", "poll_minutes": 360},
+    "atwood-interviews": {"name": "Atwood Magazine", "url": "https://atwoodmagazine.com/category/interviews/feed/",
+                          "focus": "Interviews", "poll_minutes": 360},
+    "song-exploder": {"name": "Song Exploder", "url": "https://songexploder.net/feed",
+                      "focus": "Song stories", "poll_minutes": 720},
+}
 NEWS_SOURCES = [
+    *[{"key": key, **feed, "niches": [feed["focus"]],
+       "terms_note": "Public RSS, robots.txt allows feed, crawl-delay <= 10 s (checked 2026-12-22)"}
+      for key, feed in RESEARCH_FEEDS.items()],
     {"key": "pitchfork-news", "name": "Pitchfork news", "url": "https://pitchfork.com/feed/feed-news/rss", "niches": ["indie", "rap", "pop"]},
     {"key": "pitchfork-reviews", "name": "Pitchfork reviews", "url": "https://pitchfork.com/feed/feed-album-reviews/rss", "niches": ["indie", "rap", "pop"]},
     {"key": "stereogum", "name": "Stereogum", "url": "https://www.stereogum.com/feed/", "niches": ["indie", "pop"]},

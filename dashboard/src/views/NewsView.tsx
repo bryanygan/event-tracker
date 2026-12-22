@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, STATIC, type NewsArticle, type NewsArtistTag, type NewsHealth, type NewsSource } from '../api'
 import DiscoverView from './DiscoverView'
 import StoriesList from './StoriesList'
+import ResearchPanel from './ResearchPanel'
 import WatchlistPanel from './WatchlistPanel'
 import { fmtWhen } from '../App'
 
 // Music news (roadmap M1-M5): what the feeds published, read every 30 minutes, tagged with your watchlist artists,
 // grouped into stories (M3), checked against the release catalogs (M4) and scored for you (M5); Discover (M7).
-type NewsSub = 'stories' | 'releases' | 'discover' | 'articles'
-const SUBS: NewsSub[] = ['stories', 'releases', 'discover', 'articles']
+type NewsSub = 'stories' | 'releases' | 'discover' | 'articles' | 'research'
+const SUBS: NewsSub[] = ['stories', 'releases', 'discover', 'articles', ...(STATIC ? [] : ['research' as const])]
 
 export default function NewsView({ refreshKey }: { refreshKey: number }) {
   // The sub-view rides in the URL hash too (#news/discover), so it can be bookmarked
@@ -25,9 +26,11 @@ export default function NewsView({ refreshKey }: { refreshKey: number }) {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    api.news(days, mine).then(setArticles).catch((e) => setError(String(e)))
+    if (view === 'articles') api.news(days, mine).then(setArticles).catch((e) => setError(String(e)))
+  }, [days, mine, refreshKey, view])
+  useEffect(() => {
     api.newsSources().then(setHealth).catch((e) => setError(String(e)))
-  }, [days, mine, refreshKey])
+  }, [refreshKey])
 
   const shown = useMemo(() => {
     const ql = q.trim().toLowerCase()
@@ -69,7 +72,8 @@ export default function NewsView({ refreshKey }: { refreshKey: number }) {
         <button className={view === 'discover' ? 'tab active' : 'tab'} onClick={() => setView('discover')}
                 title="Artists you don't follow yet, with why they're here (experimental)">Discover</button>
         <button className={view === 'articles' ? 'tab active' : 'tab'} onClick={() => setView('articles')}>All headlines</button>
-        {view !== 'discover' && <select value={days} onChange={(e) => setDays(+e.target.value)}>
+        {!STATIC && <button className={view === 'research' ? 'tab active' : 'tab'} onClick={() => setView('research')}>Research</button>}
+        {view !== 'discover' && view !== 'research' && <select value={days} onChange={(e) => setDays(+e.target.value)}>
           {[1, 2, 3, 7, 14].map((d) => <option key={d} value={d}>{d === 1 ? 'Last 24 hours' : `Last ${d} days`}</option>)}
         </select>}
       </div>
@@ -77,6 +81,7 @@ export default function NewsView({ refreshKey }: { refreshKey: number }) {
       {view === 'stories' && <StoriesList refreshKey={refreshKey} days={days} origin="news" />}
       {view === 'releases' && <StoriesList refreshKey={refreshKey} days={days} origin="catalog" />}
       {view === 'discover' && <DiscoverView refreshKey={refreshKey} />}
+      {view === 'research' && <ResearchPanel key={refreshKey} />}
       {view === 'articles' && <>
       <div className="toolbar">
         <input placeholder="Search headlines" value={q} onChange={(e) => setQ(e.target.value)} />

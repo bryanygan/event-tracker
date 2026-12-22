@@ -36,9 +36,11 @@ function fmtAge(hours: number) {
 export default function PostsView({ refreshKey, onChange }: { refreshKey: number; onChange: () => void }) {
   const [posts, setPosts] = useState<Post[] | null>(null)
   const [adding, setAdding] = useState(false)
-  const load = () => api.posts().then(setPosts)
-  useEffect(() => { load() }, [refreshKey]) // eslint-disable-line react-hooks/exhaustive-deps
-  const changed = () => { load(); onChange() }
+  useEffect(() => {
+    let current = true
+    api.posts().then((rows) => { if (current) setPosts(rows) })
+    return () => { current = false }
+  }, [refreshKey])
 
   if (!posts) return <p className="muted">Loading…</p>
   return (
@@ -52,52 +54,103 @@ export default function PostsView({ refreshKey, onChange }: { refreshKey: number
           analytics; add them about 24 hours and 7 days after posting.
         </span>
       </div>
-      {adding && <PostForm onDone={() => { setAdding(false); changed() }} onCancel={() => setAdding(false)} />}
+      {adding && <PostForm onDone={() => { setAdding(false); onChange() }} onCancel={() => setAdding(false)} />}
       {posts.length === 0 && <p className="muted">No videos logged yet.</p>}
-      {posts.map((p) => <PostCard key={p.id} post={p} onChange={changed} />)}
+      {posts.map((p) => <PostCard key={p.id} post={p} onChange={onChange} />)}
     </>
   )
 }
 
+const GOALS = {
+  completion_rate: 'Completion %', views: 'Views', shares: 'Shares /1k', saves: 'Saves /1k',
+  followers_gained: 'Follows /1k', comments: 'Comments /1k', avg_watch_seconds: 'Watch time (s)',
+}
+type Goal = keyof typeof GOALS
+
 function AnalyticsTable({ refreshKey, posts }: { refreshKey: number; posts: number }) {
-  const [groupBy, setGroupBy] = useState<Analytics['group_by']>('format')
+  const [groupBy, setGroupBy] = useState<Analytics['group_by']>(STATIC ? 'format' : 'hook_type')
+  const [goal, setGoal] = useState<Goal>('completion_rate')
   const [cp, setCp] = useState<Checkpoint>('24h')
   const [data, setData] = useState<Analytics | null>(null)
-  useEffect(() => { api.analytics(groupBy).then(setData) }, [groupBy, refreshKey])
-  if (!data || posts === 0) return null
+  const [error, setError] = useState('')
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    let current = true
+    if (posts) api.analytics(groupBy).then((result) => {
+      if (current) { setData(result); setError('') }
+    }).catch((e) => { if (current) setError(String(e)) })
+    return () => { current = false }
+  }, [groupBy, refreshKey, posts, retry])
+  if (!posts) return <p className="card">Log your opening line and format, then add views and completion at 24 hours or 7 days to compare what holds attention.</p>
+  if (error) return <p className="warn">Couldn’t compare posts. {error} <button onClick={() => setRetry(retry + 1)}>Retry</button></p>
+  if (!data || data.group_by !== groupBy) return <p>Comparing your posts…</p>
   const [lo, hi] = data.checkpoints[cp].window_hours
   const rate = (v: number | null) => (v === null ? '–' : v.toFixed(1))
+  const ranked = data.groups.map((g) => {
+    const c = g.checkpoints[cp]
+    const value = goal === 'views' ? c.median_views : goal === 'completion_rate' || goal === 'avg_watch_seconds'
+      ? c[goal] : c.per_1k_views[goal]
+    const count = c.samples?.[goal] ?? (goal === 'views' ? c.n : 0)
+    return { ...g, c, value, count, eligible: value != null && count >= data.min_posts && g.group !== 'unknown' }
+  }).sort((a, b) => Number(b.eligible) - Number(a.eligible) || (b.value ?? -1) - (a.value ?? -1))
+  const [best, next] = ranked.filter((r) => r.eligible)
+  const example = best?.c.examples?.[goal]
+  const name = (s: string) => groupBy === 'format' ? FORMAT_LABEL[s] ?? s : s
 
   return (
     <section className="card analytics">
       <div className="toolbar">
-        <h3 className="section-title">How formats compare</h3>
-        <select value={groupBy} onChange={(e) => setGroupBy(e.target.value as Analytics['group_by'])}>
+        <h3 className="section-title">What held attention?</h3>
+        <select aria-label="Group videos" value={groupBy} onChange={(e) => setGroupBy(e.target.value as Analytics['group_by'])}>
+          {!STATIC && <>
+            <option value="hook_type">by opening line</option>
+            <option value="angle">by draft angle</option>
+            <option value="series">by series</option>
+          </>}
           <option value="format">by format</option>
           <option value="video_style">by video style</option>
-          <option value="pillar">events vs. music</option>
+          <option value="pillar">by topic</option>
           <option value="music_format">by music format</option>
         </select>
-        <select value={cp} onChange={(e) => setCp(e.target.value as Checkpoint)}>
+        <select aria-label="Success metric" value={goal} onChange={(e) => setGoal(e.target.value as Goal)}>
+          {Object.entries(GOALS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+        <select aria-label="Age at measurement" value={cp} onChange={(e) => setCp(e.target.value as Checkpoint)}>
           <option value="24h">at ~24 hours</option>
           <option value="7d">at ~7 days</option>
         </select>
       </div>
+      <div className="performance-note" aria-live="polite">
+        {next && best.value !== next.value
+          ? <><strong>Try {name(best.group)} again.</strong> Median {GOALS[goal].toLowerCase()} at {cp} was {best.value} across {best.count} videos,
+              compared with {next.value} for {name(next.group)} ({next.count} videos). Test it on a similar topic.
+              {example && <p>Highest recorded {GOALS[goal].toLowerCase()} with a hook in this group · {example.value} · “{example.hook}”</p>}</>
+          : next ? <>The leading groups are tied on {GOALS[goal].toLowerCase()}. Try another metric.</>
+          : <>Compare two groups with at least {data.min_posts} videos each. Log views and {goal === 'views' ? 'the observation time' : METRIC_LABEL[goal].toLowerCase()} at {cp}.</>}
+        {groupBy === 'hook_type' && <div className="small muted">Grouped by wording and punctuation in the hook you logged. Blank hooks are excluded.</div>}
+        {groupBy === 'angle' && <div className="small muted">Only posts linked to a draft with a chosen angle are included.</div>}
+      </div>
       <div className="table-wrap">
         <table className="events">
           <thead>
-            <tr><th>Group</th><th>Videos</th><th>With numbers</th><th>Median views</th>
+            <tr><th>Group</th><th>Videos</th><th>With {GOALS[goal].toLowerCase()}</th><th>Median views</th><th>Full %</th><th>Watch (s)</th>
               <th>Shares /1k</th><th>Saves /1k</th><th>Comments /1k</th><th>Follows /1k</th></tr>
           </thead>
           <tbody>
-            {data.groups.map((g) => {
-              const c = g.checkpoints[cp]
+            {ranked.map((g) => {
+              const c = g.c
               return (
-                <tr key={g.group} className={c.enough ? '' : 'thin'}>
-                  <td>{FORMAT_LABEL[g.group] ?? g.group}</td>
+                <tr key={g.group} className={g.eligible ? '' : 'thin'}>
+                  <td>{name(g.group)}
+                    {g.c.examples?.[goal] && <details className="hook-example">
+                      <summary>See hook</summary>“{g.c.examples[goal].hook}” · {g.c.examples[goal].value}
+                    </details>}
+                  </td>
                   <td>{g.posts}</td>
-                  <td>{c.n}{!c.enough && <span className="muted small"> · too few to compare</span>}</td>
+                  <td>{g.count}{!g.eligible && <span className="muted small"> · excluded</span>}</td>
                   <td>{c.median_views?.toLocaleString() ?? '–'}</td>
+                  <td>{rate(c.completion_rate ?? null)}</td>
+                  <td>{rate(c.avg_watch_seconds ?? null)}</td>
                   <td>{rate(c.per_1k_views.shares)}</td>
                   <td>{rate(c.per_1k_views.saves)}</td>
                   <td>{rate(c.per_1k_views.comments)}</td>
@@ -110,7 +163,7 @@ function AnalyticsTable({ refreshKey, posts }: { refreshKey: number; posts: numb
       </div>
       <p className="muted small">
         Medians of each video’s numbers recorded {lo}–{hi} hours after posting, so videos are compared at the same
-        age. A group needs {data.min_posts}+ videos with numbers before it says anything; “–” means not recorded.
+        age. Each metric uses only recorded values with positive views. “–” means missing. These patterns can also reflect the topic or length.
       </p>
     </section>
   )
@@ -121,7 +174,7 @@ export function PostForm({ alertId, draftId, hook = '', onDone, onCancel }: {
   alertId?: number; draftId?: number; hook?: string; onDone: () => void; onCancel: () => void
 }) {
   const fromAlert = alertId !== undefined
-  const [f, setF] = useState({ posted_at: localNow(), url: '', title: '', format: 'other', video_style: '', length: '', hook, notes: '' })
+  const [f, setF] = useState({ posted_at: localNow(), url: '', title: '', format: 'other', video_style: '', length: '', hook, notes: '', series: '' })
   const [error, setError] = useState<string | null>(null)
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
 
@@ -131,6 +184,7 @@ export function PostForm({ alertId, draftId, hook = '', onDone, onCancel }: {
       alert_id: alertId, draft_id: draftId, posted_at: toUtc(f.posted_at),
       url: f.url.trim() || undefined, hook: f.hook.trim() || undefined, notes: f.notes.trim() || undefined,
       video_style: (f.video_style || undefined) as VideoStyle | undefined, length_seconds: num(f.length),
+      series: f.series.trim() || undefined,
       ...(fromAlert ? {} : { title: f.title, format: f.format }),
     }
     try {
@@ -161,6 +215,7 @@ export function PostForm({ alertId, draftId, hook = '', onDone, onCancel }: {
           </select>
         </label>
         <label>Length (s)<input type="number" min="1" value={f.length} onChange={set('length')} /></label>
+        <label>Series<input value={f.series} maxLength={60} placeholder={fromAlert ? 'Use idea’s series' : 'Optional'} onChange={set('series')} /></label>
       </div>
       <label className="wide">Hook you used<input value={f.hook} onChange={set('hook')} /></label>
       <label className="wide">Notes<input placeholder="optional" value={f.notes} onChange={set('notes')} /></label>
@@ -233,6 +288,7 @@ function PostCard({ post, onChange }: { post: Post; onChange: () => void }) {
       <div className="card-head">
         <span className="pill">{FORMAT_LABEL[post.format ?? ''] ?? post.format ?? 'unknown'}</span>
         {post.video_style && <span className="pill">{post.video_style}</span>}
+        {post.series && <span className="pill trend">{post.series}</span>}
         <h2>{post.url ? <a href={post.url} target="_blank" rel="noreferrer">{post.title} ↗</a> : post.title}</h2>
         {post.due.map((d) => <span key={d} className="pill due">{d} numbers due</span>)}
         <span className="muted small">posted {fmtWhen(post.posted_at)} · {fmtAge(post.age_hours)} ago</span>

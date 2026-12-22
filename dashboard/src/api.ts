@@ -90,6 +90,8 @@ export type ContextUsage ={ today: number; auto_today: number; cap: number; auto
 // Ways to frame the video, built from the facts without the model (tracker/angles.py)
 export type Angle = {
   key: string; label: string; hook: string; pitch: string; style: string; cta: string
+  series?: string
+  closer?: string
   preview?: Pick<Draft, 'script' | 'onscreen' | 'caption'> & {
     hashtags: string[]; sources: { label: string; url: string }[]
   }
@@ -131,6 +133,7 @@ export type Post = {
   length_seconds: number | null
   notes: string | null
   series: string | null
+  angle?: string | null
   age_hours: number
   metrics: Metrics[]
   checkpoints: Record<Checkpoint, number | null> // id of the snapshot used for each comparison age
@@ -140,7 +143,7 @@ export type PostInput = Partial<Pick<Post, 'alert_id' | 'draft_id' | 'url' | 'ti
   'video_style' | 'hook' | 'length_seconds' | 'notes' | 'series'>>
 
 export type Analytics = {
-  group_by: 'format' | 'video_style' | 'pillar' | 'music_format'
+  group_by: 'format' | 'video_style' | 'pillar' | 'music_format' | 'hook_type' | 'series' | 'angle'
   min_posts: number
   checkpoints: Record<Checkpoint, { target_hours: number; window_hours: [number, number] }>
   groups: {
@@ -150,6 +153,10 @@ export type Analytics = {
       n: number
       enough: boolean
       median_views: number | null
+      completion_rate?: number | null
+      avg_watch_seconds?: number | null
+      samples?: Record<string, number>
+      examples?: Record<string, { hook: string; value: number }>
       per_1k_views: Record<'likes' | 'comments' | 'shares' | 'saves' | 'followers_gained', number | null>
     }>
   }[]
@@ -305,6 +312,7 @@ export type TrendMatch = Pick<TrendNote, 'id' | 'kind' | 'text' | 'scope' | 'con
 
 export type Queue = {
   items: QueueItem[]
+  video_series?: Record<string, { angles: string[]; days: number; premise: string; signature: string }>
   counts: { new: number; time_sensitive: number; to_review: number; ready_to_film: number; needs_refresh: number }
   weights: Record<string, number>
   rules_version: string
@@ -496,6 +504,10 @@ export type ClipCard = {
   saved: { start_ms: number; end_ms: number; overlay: string | null; description: string | null } | null
   overlays: ClipLine[]; descriptions: string[]; hashtags: string[]
 }
+export type Research = {
+  reading: { title: string; url: string; excerpt: string | null; seen_at: string; focus: string; outlet: string; match: string | null }[]
+  clips: (ClipCard & { matched_artist: string })[]
+}
 export type Picks = { day: string; view: 'today' | 'saved'; batch: number | null; cards: ClipCard[]; note: string | null }
 export type ClipActionKind = 'viewed' | 'saved' | 'skipped' | 'posted'
 export type ClipActionBody = { action: ClipActionKind; start_ms?: number; end_ms?: number; overlay?: string
@@ -531,6 +543,7 @@ const since = (days: number) => new Date(Date.now() - days * 864e5).toISOString(
 const readOnly = () => Promise.reject(new Error('Read-only snapshot: make changes on the local dashboard'))
 
 const staticApi = {
+  research: (_id?: number) => Promise.resolve<Research>({ reading: [], clips: [] }),
   summary: () => snapshot<Summary>('summary'),
   job: () => Promise.resolve<Job>({ name: null, started: null, finished: null, error: null, running: false }),
   alerts: (status: 'open' | 'dismissed' | 'all', kind = '') =>
@@ -698,6 +711,7 @@ const liveApi = {
     req<ShowSaved>(`/api/archive/shows/${id}/confirm`, { method: 'POST', body: JSON.stringify(body) }),
   skipShow: (id: number) => req<{ ok: boolean }>(`/api/archive/shows/${id}/skip`, { method: 'POST' }),
   unskipShow: (id: number) => req<{ ok: boolean }>(`/api/archive/shows/${id}/unskip`, { method: 'POST' }),
+  research: (id?: number) => req<Research>(id ? `/api/research?alert_id=${id}` : '/api/research'),
   picks: (view: 'today' | 'saved' = 'today') => req<Picks>(`/api/archive/picks?view=${view}`),
   morePicks: () => req<Picks>('/api/archive/picks/next', { method: 'POST' }),
   exportClip: (momentId: number, start_ms: number, end_ms: number) =>

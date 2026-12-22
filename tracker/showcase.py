@@ -58,7 +58,8 @@ def _is_archive(value, alert_ids: frozenset = frozenset()) -> bool:
     A post is caught by its idea (alert_ids) or the facts frozen into it, even if you changed its format."""
     if not isinstance(value, dict):
         return False
-    if value.get("kind") == config.ARCHIVE_KIND or value.get("pillar") == "archive" or value.get("lane") == "archive":
+    if (value.get("kind") == config.ARCHIVE_KIND or value.get("pillar") == "archive" or value.get("lane") == "archive"
+            or str(value.get("group") or "").startswith("archive")):
         return True
     if value.get("alert_id") is not None and value.get("alert_id") in alert_ids:
         return True

@@ -32,7 +32,11 @@ def _angle(key, label, hook, pitch, style, cta) -> dict:
 
 
 def angles_for(facts: dict) -> list[dict]:
-    return _standard_angles(facts) + video_plans.plans_for(facts)
+    plans = video_plans.plans_for(facts)
+    for plan in plans:
+        series = config.SERIES_BY_ANGLE[plan["label"]]
+        plan.update(series=series, closer=config.VIDEO_SERIES[series]["closer"])
+    return _standard_angles(facts) + plans
 
 
 def _standard_angles(facts: dict) -> list[dict]:

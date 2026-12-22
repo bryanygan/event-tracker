@@ -27,7 +27,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import (angles, archive_ideas, archive_review, clips, config, context, db, discovery, drafts, health, instagram, listening, llm, manual_events,
                music, news, opportunities, planner, posters, posts, publish, recaps, redraft, remote, scoring, search,
-               trends, vinyl, watchlist)
+               research, trends, vinyl, watchlist)
 from .scoring import upcoming_events
 
 log = logging.getLogger(__name__)
@@ -279,6 +279,7 @@ def queue(section: str = "main", c=Depends(get_db)):
         "weights": config.OPPORTUNITY_WEIGHTS,
         "rules_version": config.OPPORTUNITY_RULES_VERSION,
         "recap_types": recaps.TYPE_LABEL,
+        "video_series": config.VIDEO_SERIES,
     }
 
 
@@ -713,6 +714,18 @@ def _clip_call(fn, *args, **kwargs):
         return _archive_call(fn, *args, **kwargs)
     except clips.MediaError as exc:
         raise HTTPException(422, str(exc))
+
+
+@app.get("/api/research")
+def research_material(alert_id: int | None = None, c=Depends(get_db)):
+    """The general reading list or an idea's private matches. Never included in snapshot exports."""
+    if alert_id is None:
+        return {"reading": research.reading(c), "clips": []}
+    row = c.execute("SELECT facts, event_ids FROM alerts WHERE id=?", (alert_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Idea not found")
+    names = research.subjects(c, json.loads(row["facts"]), json.loads(row["event_ids"] or "[]"))
+    return {"reading": research.reading(c, names), "clips": clips.for_artists(c, names)}
 
 
 @app.get("/api/archive/picks")

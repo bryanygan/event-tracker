@@ -493,3 +493,12 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 - Verified using synthetic data, Python tests, live and static dashboard builds and a local jsdom interaction
   check. Installed ffmpeg and ffprobe in the ignored test environment. Fixed two tests that depended on a
   running local model or the wall clock.
+
+## 2026-12-22 — Follow-up creator tools
+
+- Added four weekly series, episode planning in the queue, optional recurring closers, series attribution on
+  draft selection and post logging, and performance comparisons with separate sample counts per metric.
+- Added idea-specific reading and matching recordings in the live editor. Clip matches reuse existing analysis
+  and never create a daily batch. Private analytics groups and the research endpoint stay off static exports.
+- Verified the four RSS feeds against their robots files and ingested them into an in-memory database.
+  Added tests with invented stories, synthetic clips and sample posts. Verified dashboard interactions in jsdom.

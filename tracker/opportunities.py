@@ -167,10 +167,11 @@ def _artists(facts: dict) -> set[str]:
     return {n.casefold() for n in names if n}
 
 
-def series_for(alert: dict) -> str | None:
+def series_for(alert: dict, draft: dict | None = None) -> str | None:
     """The idea's series: yours if you set one, else the format's default (config.SERIES_FOR_FORMAT)."""
     facts = alert["facts"] if isinstance(alert["facts"], dict) else json.loads(alert["facts"])
-    return alert.get("series") or config.SERIES_FOR_FORMAT.get(facts.get("format") or alert["kind"])
+    return (alert.get("series") or config.SERIES_BY_ANGLE.get((draft or {}).get("angle"))
+            or config.SERIES_FOR_FORMAT.get(facts.get("format") or alert["kind"]))
 
 
 def stage(alert: dict, draft: dict | None, posts: list[dict], expired: bool, now: datetime) -> str:
@@ -378,7 +379,7 @@ def queue(conn, now: datetime | None = None, alert_id: int | None = None) -> lis
             "alert_id": a["id"], "kind": a["kind"], "title": a["title"], "notability": a["score"],
             "created_at": a["created_at"], "updated_at": a["updated_at"],
             "shortlisted": bool(a["shortlisted"]), "snoozed_until": a["snoozed_until"], "note": a["note"],
-            "planned_for": a["planned_for"], "series": series_for(a), "series_set": a["series"],
+            "planned_for": a["planned_for"], "series": series_for(a, draft), "series_set": a["series"],
             "format": a["facts"].get("format") or a["kind"],  # planned_for/series/format: the Calendar tab
             "your_plays": a["facts"].get("your_plays") or 0,
             "links": links[:6],

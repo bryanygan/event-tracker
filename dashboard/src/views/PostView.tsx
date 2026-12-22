@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type ArtistSuggestion, type ClipActionKind, type ClipCard, type Picks, type SongRelation,
+import { api, type ArtistSuggestion, type ClipActionKind, type ClipCard, type Picks, type Research, type SongRelation,
          type SongSuggestion } from '../api'
 import ClipTimeline from './ClipTimeline'
 
@@ -26,6 +26,31 @@ function loadEdits(c: ClipCard): Edits {
 }
 
 type Toast = { text: string; undo?: () => void }
+
+// Mount the regular editor only after a choice. A match by itself never counts as a view.
+export function RelatedFootage({ clips, reload }: { clips: Research['clips']; reload: () => void }) {
+  const [selected, setSelected] = useState<number | null>(null)
+  const [sound, setSound] = useState(false)
+  const [toast, setToast] = useState<Toast | null>(null)
+  const card = clips.find((c) => c.moment_id === selected)
+  if (!clips.length) return <p className="muted small">No eligible recordings for these artists. Check the act assignments in My shows.</p>
+  return <>
+    <p className="small">Try a cut from your last show before revealing the news. Label the venue and year so the footage has context.</p>
+    <div className="match-strip">{clips.map((c) => (
+      <button key={c.moment_id} className="ghost" aria-pressed={selected === c.moment_id}
+              onClick={() => { setSelected(selected === c.moment_id ? null : c.moment_id); setSound(false); setToast(null) }}>
+        <img src={c.poster_url} loading="lazy" alt="" />
+        <span><strong>{c.matched_artist}</strong><br />{[c.facts.venue, c.facts.year, c.facts.song].filter(Boolean).join(' · ')}
+          <br />{Math.round((c.end_ms - c.start_ms) / 1000)}s · {selected === c.moment_id ? 'Close editor' : 'Play & trim'}</span>
+      </button>
+    ))}</div>
+    {card && <div className="post-archive">
+      <Card key={card.moment_id} card={card} active sound={sound} setSound={setSound} onActive={() => {}}
+            reload={reload} say={setToast} />
+      {toast && <p role="status">{toast.text} {toast.undo && <button onClick={() => { toast.undo?.(); setToast(null) }}>Undo</button>}</p>}
+    </div>}
+  </>
+}
 
 export default function PostView() {
   const [view, setView] = useState<'today' | 'saved'>('today')

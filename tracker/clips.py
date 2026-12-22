@@ -476,6 +476,52 @@ def _eligible(conn, today: date) -> list[dict]:
     return out
 
 
+def for_artists(conn, names: list[str], limit: int = 4) -> list[dict]:
+    """Private suggestions for a story. A name on the bill alone never identifies a clip.
+    Read the existing analysis and action history without creating a daily batch or marking a view.
+    """
+    keys = {listening.artist_key(name) for name in names} - {""}
+    if not keys:
+        return []
+    shows = {r["show_id"] for r in conn.execute(
+        """SELECT a.show_id, a.artist FROM show_acts a JOIN shows s ON s.id=a.show_id WHERE s.status='confirmed'
+           UNION SELECT m.show_id, x.artist FROM media_artists x JOIN media m ON m.uuid=x.uuid
+           JOIN shows s ON s.id=m.show_id WHERE s.status='confirmed'""")
+        if listening.artist_key(r["artist"]) in keys}
+    if not shows:
+        return []
+    # A posted trim also rules out its longer original and other edits.
+    posted = {r[0] for r in conn.execute(
+        """SELECT DISTINCT COALESCE(m.duplicate_of, m.uuid) FROM clip_actions a
+           JOIN moments mo ON mo.id=a.moment_id JOIN renditions r ON r.id=mo.rendition_id
+           JOIN media m ON m.uuid=r.uuid WHERE a.action='posted' AND a.undone_at IS NULL""")}
+    matched, groups, pool = {}, set(), []
+    for row in _eligible(conn, _today()):
+        if row["show_id"] not in shows or row["group"] in posted or row["group"] in groups:
+            continue
+        uuid = row["uuid"]
+        if uuid not in matched:
+            facts = _clip_facts(conn, uuid)
+            people = [facts.get("artist"), *facts.get("with", [])]
+            matched[uuid] = next((p for p in people if p and listening.artist_key(p) in keys), None)
+        if not matched[uuid] or not resolve(row["preview_path"]) or not resolve(row["source_path"]):
+            continue
+        groups.add(row["group"])
+        pool.append(row)
+    # Prefer a different artist before suggesting a second cut of the same act.
+    first = {}
+    for row in pool:
+        first.setdefault(listening.artist_key(matched[row["uuid"]]), row["id"])
+    winners = set(first.values())
+    pool.sort(key=lambda row: row["id"] not in winners)
+    cards = []
+    for row in pool[:limit]:
+        card = _card(conn, row["id"])
+        if card and not card["stale"]:
+            cards.append({**card, "matched_artist": matched[row["uuid"]]})
+    return cards
+
+
 def _choose(conn, pool: list[dict], n: int) -> list[dict]:
     """Best first, one per trim/original group; first pass one per artist and show, then fill."""
     facts = {}

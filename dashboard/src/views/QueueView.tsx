@@ -3,6 +3,7 @@ import { api, matchesFields, STATIC, type Alert, type Job, type Queue, type Queu
 import { fmtWhen } from '../App'
 import { AlertCard, KIND_LABEL } from './AlertsView'
 import { PostForm } from './PostsView'
+import { PlanControl } from './CalendarView'
 import TrendNotes, { TrendPills } from './TrendNotes'
 
 const STAGE_LABEL: Record<Stage, string> = {
@@ -61,6 +62,7 @@ export default function QueueView({ refreshKey, busy, job, summary, onJob, onCha
   const [pillar, setPillar] = useState<'all' | QueueItem['pillar']>('all')
   const [rtype, setRtype] = useState('all')
   const [format, setFormat] = useState('')
+  const [series, setSeries] = useState('')
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(PAGE)
   useEffect(() => {
@@ -68,12 +70,15 @@ export default function QueueView({ refreshKey, busy, job, summary, onJob, onCha
     api.queue(section).then((q) => { if (current) setQueue(q) }).catch((e) => { if (current) setError(String(e)) })
     return () => { current = false }
   }, [refreshKey, section, retry])
-  const reset = () => { setFilter('active'); setPillar('all'); setRtype('all'); setQuery(''); setFormat(''); setLimit(PAGE) }
+  const reset = () => { setFilter('active'); setPillar('all'); setRtype('all'); setQuery(''); setFormat(''); setSeries(''); setLimit(PAGE) }
 
-  const pool = (queue?.items ?? []).filter((i) => (pillar === 'all' || i.pillar === pillar)
+  const library = queue?.video_series ?? {}
+  const fits = (i: QueueItem, name: string) => i.series === name || i.video_formats?.some((f) => library[name]?.angles.includes(f))
+  const matches = (queue?.items ?? []).filter((i) => (pillar === 'all' || i.pillar === pillar)
     && (rtype === 'all' || i.recap_type === rtype) && (!format || i.video_formats?.includes(format))
     && (!query.trim() || matchesFields([i.title, i.note, i.draft?.hook, i.series, KIND_LABEL[i.kind],
       ...(i.search_fields ?? i.links.map((l) => l.label)), ...(i.video_formats ?? [])], query)))
+  const pool = matches.filter((i) => !series || fits(i, series))
   const shown = pool.filter(FILTERS[filter])
   const page = shown.slice(0, limit)
   // The full cards (facts, angles, drafts) of just the ideas on screen, so "Facts & draft" works on every one
@@ -132,9 +137,23 @@ export default function QueueView({ refreshKey, busy, job, summary, onJob, onCha
           <option value="">All formats</option>
           {formats.map((f) => <option key={f}>{f}</option>)}
         </select>}
-        {(query || filter !== 'active' || format || pillar !== 'all' || rtype !== 'all') &&
+        {(query || filter !== 'active' || format || series || pillar !== 'all' || rtype !== 'all') &&
           <button className="link" onClick={reset}>Reset filters</button>}
       </div>
+      {Object.keys(library).length > 0 && <details className="series-library">
+        <summary>{series || 'Find a recurring series'} · {series ? 'Change series' : `${Object.keys(library).length} weekly formats`}</summary>
+        <div className="series-choices">
+          {Object.entries(library).map(([name, spec]) => {
+            const count = matches.filter((i) => FILTERS[filter](i) && fits(i, name)).length
+            return <button className="ghost" key={name} aria-pressed={series === name}
+                           onClick={() => { setSeries(series === name ? '' : name); setLimit(PAGE) }}>
+              <span className="angle-label">{count} {count === 1 ? 'idea' : 'ideas'} · Every {spec.days} days</span>
+              <strong>{name}</strong><span>{spec.premise}</span>
+            </button>
+          })}
+        </div>
+        {series && <p className="small"><strong>Recurring shot</strong> · {library[series]?.signature} <button className="link" onClick={() => setSeries('')}>Show all series</button></p>}
+      </details>}
       <details className="facts">
         <summary><span aria-live="polite">{shown.length} {recapsTab ? 'recaps' : 'ideas'}</span> · How ranking works</summary>
         <p className="muted small">
@@ -146,7 +165,9 @@ export default function QueueView({ refreshKey, busy, job, summary, onJob, onCha
       {!STATIC && !recapsTab && <TrendNotes onChange={onChange} />}
       {shown.length === 0 && <p className="muted">No matching ideas. Try a different status or a shorter search.</p>}
       {page.map((i) => (
-        <QueueCard key={i.alert_id} item={i} alert={alerts.get(i.alert_id)} busy={busy} job={job} format={format}
+        <QueueCard key={i.alert_id} item={i} alert={alerts.get(i.alert_id)} busy={busy} job={job}
+                   series={series} knownSeries={Object.keys(library)}
+                   format={format || i.video_formats?.find((f) => library[series]?.angles.includes(f)) || ''}
                    recapLabel={i.recap_type ? queue.recap_types?.[i.recap_type] : undefined}
                    onJob={onJob} onChange={onChange} />
       ))}
@@ -157,15 +178,16 @@ export default function QueueView({ refreshKey, busy, job, summary, onJob, onCha
   )
 }
 
-function QueueCard({ item, alert, busy, job, onJob, onChange, recapLabel, format }: {
+function QueueCard({ item, alert, busy, job, onJob, onChange, recapLabel, format, series, knownSeries }: {
   item: QueueItem; alert?: Alert; busy: boolean; job: Job | null; onJob: (j: Job) => void; onChange: () => void
-  recapLabel?: string; format: string
+  recapLabel?: string; format: string; series: string; knownSeries: string[]
 }) {
   const [open, setOpen] = useState(false)
   const [explore, setExplore] = useState(false)
   const featured = alert?.angles.find((a) => a.preview && (!format || a.label === format))
   const [editingNote, setEditingNote] = useState(false)
   const [logging, setLogging] = useState(false)
+  const [planning, setPlanning] = useState(false)
   const [note, setNote] = useState(item.note ?? '')
   const patch = async (fields: Parameters<typeof api.updateAlert>[1]) => { await api.updateAlert(item.alert_id, fields); onChange() }
   const snoozeDay = () => patch({ snoozed_until: new Date(Date.now() + 864e5).toISOString() })
@@ -178,6 +200,7 @@ function QueueCard({ item, alert, busy, job, onJob, onChange, recapLabel, format
         <span className={item.pillar === 'music' ? 'pill trend' : 'pill'}>{item.pillar === 'music' ? '🎵 ' : ''}
           {recapLabel ? `Recap · ${recapLabel}` : KIND_LABEL[item.kind]}</span>
         <span className="pill">{STAGE_LABEL[item.stage]}</span>
+        {item.series && (item.series_set || knownSeries.includes(item.series)) && <span className="pill trend">{item.series}</span>}
         {item.post_by && !['expired', 'dismissed', 'posted', 'measured'].includes(item.stage) && (
           <span className={`pill ${timeLeft(item.post_by) === 'past' ? '' : 'due'}`} title={item.expires_at ? `stale after ${fmtWhen(item.expires_at)}` : ''}>
             Post by {fmtWhen(item.post_by)} · {timeLeft(item.post_by)}
@@ -238,6 +261,9 @@ function QueueCard({ item, alert, busy, job, onJob, onChange, recapLabel, format
         {alert && <button className={!open && !item.draft && alert.angles.length ? 'ghost' : ''}
           onClick={() => { setExplore(false); setOpen(!open) }}>{open ? 'Close' : item.draft ? 'Open draft' : 'Facts & draft'}</button>}
         {!STATIC && <>
+          {!planning && <button className="ghost" onClick={() => setPlanning(true)}>
+            {item.planned_for ? `Planned ${fmtWhen(item.planned_for)}` : series ? 'Plan episode' : 'Plan'}
+          </button>}
           <button className="ghost" onClick={() => patch({ shortlisted: !item.shortlisted })}>
             {item.shortlisted ? '★ Unstar' : '☆ Shortlist'}
           </button>
@@ -254,6 +280,9 @@ function QueueCard({ item, alert, busy, job, onJob, onChange, recapLabel, format
             : <button className="ghost" onClick={() => patch({ status: 'dismissed' })}>Dismiss</button>}
         </>}
       </div>
+      {planning && <PlanControl alertId={item.alert_id} plannedFor={item.planned_for} series={item.series}
+        seriesSet={item.series_set || series || null} knownSeries={knownSeries}
+        onDone={() => { setPlanning(false); onChange() }} onCancel={() => setPlanning(false)} />}
       {logging && <PostForm alertId={item.alert_id} draftId={item.draft?.id} hook={item.draft?.hook ?? ''}
                             onDone={() => { setLogging(false); onChange() }} onCancel={() => setLogging(false)} />}
       {open && alert && (

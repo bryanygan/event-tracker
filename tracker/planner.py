@@ -88,7 +88,7 @@ def calendar(conn, now: datetime | None = None, start: date | None = None, days:
             "lane": weeks[m]["lane"], "music": weeks[m]["music"]} for m in sorted(weeks)]
 
     series = []
-    for name in sorted(set(config.SERIES_FOR_FORMAT.values()) | {i["series"] for i in items if i["series"]}
+    for name in sorted(set(config.SERIES_FOR_FORMAT.values()) | set(config.VIDEO_SERIES) | {i["series"] for i in items if i["series"]}
                        | {p["series"] for p in posts if p["series"]}):
         last = max((p["posted_at"] for p in posts if p["series"] == name), default=None)
         nxt = min((i["planned_for"] for i in planned if i["series"] == name and opportunities._dt(i["planned_for"]) >= now),

@@ -7,6 +7,11 @@ and eight fact-based video formats in `tracker/video_plans.py`. Save a preview w
 Add your take and Copy hook + script. The API and dashboard need to be updated together. The showcase cleaner
 also strips queue notes, draft instructions and matched trend text from new exports. No live deployment this session.
 
+On the same branch, **Posted** compares opening lines, draft angles and series with metric-specific counts.
+Four recurring series in `config.VIDEO_SERIES` connect previews to Calendar and post logging. **Music news →
+Research** uses four RSS feeds. The private `/api/research?alert_id=…` endpoint matches related reading
+and eligible recordings for the editor. Run the usual news job to populate feeds on an updated installation.
+
 ## What the user wants
 
 A content assistant for a Philly events TikTok page (concerts first; later Sixers, food, festivals).

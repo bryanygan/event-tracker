@@ -152,7 +152,9 @@ def is_due(source, now: datetime) -> bool:
 def store_articles(conn, source, articles: list[dict], now: datetime) -> list[int]:
     """Insert articles not seen before (by guid, or by URL if the guid changed). Returns the new articles' ids."""
     first_read = source["last_ok_at"] is None
-    oldest = (now - timedelta(days=config.NEWS_MAX_AGE_DAYS)).isoformat()
+    # Biweekly song interviews are useful background long after the release week.
+    days = 180 if source["key"] == "song-exploder" else config.NEWS_MAX_AGE_DAYS
+    oldest = (now - timedelta(days=days)).isoformat()
     new = []
     for a in articles:
         if a["published_at"] and a["published_at"] < oldest:

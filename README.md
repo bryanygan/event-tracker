@@ -26,6 +26,7 @@ The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 |---|---|
 | Event tracking, drafts, What to post, Recaps, Posters, Vinyl, Music news | Live on `main`, running twice a day |
 | Searchable ideas and eight video formats with script previews | On `feature/video-angles`, based on `feature/concert-archive`. Requires the updated API and dashboard |
+| Hook analytics, footage matches, research and recurring series | On the same feature branch. New feeds populate at the next news check |
 | Post from Archive (concert footage) | Live on the PC from the `feature/concert-archive` branch, not merged yet |
 | Footage imported | ~880 videos from confirmed nights; about 1,100 more (99 GB) queued in batches of 100 |
 | Song facts on clips | Live: release year / age, album, Grammys, biggest vs underrated, opened / closed the show, tour stats |
@@ -45,7 +46,7 @@ Open http://127.0.0.1:8765 on the PC, or the same dashboard on your phone throug
 | **Post from Archive** | Your concert clips, one card at a time: play, trim, name the song, pick captions, save the clip |
 | **Recaps** | ~150 broad roundups (weeks, weekends, months, holidays, runs of nights), drafted on click |
 | **Alerts & drafts** | Everything the detectors found, with full drafts to edit and approve |
-| **Posted** | What you posted, with manual metrics and format analytics |
+| **Posted** | Log what you published and compare hooks, angles, series, formats and video styles at the same age |
 | **My shows** | Concerts you've been to, grouped from your footage; confirm each night and who played |
 | **Events** | Every upcoming show, searchable, with genre filter and "artists I listen to" |
 | **Runs** | Pipeline runs, source health and warnings |
@@ -77,6 +78,45 @@ Open http://127.0.0.1:8765 on the PC, or the same dashboard on your phone throug
 | Then and now | A confirmed or corroborated release story includes a previous title from the catalog |
 
 The formats use stored facts. They add no external requests, paid lookups or extra queue entries.
+
+### Build a recurring series
+
+In **What to post** or **Recaps**, open **Find a recurring series**. Pick a series to filter the ideas,
+then **Explore angles** to see the matching script, optional title and closing question. **Plan episode**
+puts a single episode on the Calendar. Each series has a suggested weekly rhythm. You decide when to post.
+
+| Series | Episode idea |
+|---|---|
+| Philly, Pick One | Put two shows side by side. Choose one and ask for the next matchup |
+| Small Print Sessions | Reveal another act on the bill and recommend a starting track |
+| The Philly Plan B | Highlight a free find or the public sale time for fans without presale access |
+| Ride Home Radio | Compare two releases, spotlight an audible detail or pick what to play first |
+
+The Calendar uses the newest draft's series unless you set one manually. When logging a video, the selected
+draft supplies the series even when you chose an older draft. A manual series on the idea or post takes priority.
+
+### Find a clip or a source
+
+Open **Find my footage & related reporting** inside a music or concert idea. The dashboard checks local
+recordings from confirmed shows and matches acts assigned to each clip, including manually tagged guests.
+Choose **Play & trim** to use the archive editor in place. Label the original performance with its venue and year.
+The matcher leaves out posted recordings, unavailable files and recent skips. Merely listing matches does
+not mark them viewed. Matches and the editor stay off the public snapshot.
+
+**Music news → Research** searches headlines and short feed excerpts from [WXPN](https://xpn.org/),
+[Philadelphia Magazine](https://www.phillymag.com/things-to-do/), [Atwood Magazine](https://atwoodmagazine.com/category/interviews/)
+and [Song Exploder](https://songexploder.net/). The scheduled news job reads these feeds every 2–12 hours.
+Research shows up to 60 items per source from the past 30 days, or 180 days for Song Exploder, as available.
+Name matches are leads to check. The research panel never adds claims to a draft.
+
+### Learn from posted videos
+
+In **Posted**, log the actual hook and enter views and any available metrics near 24 hours or 7 days.
+Choose a grouping, metric and checkpoint. The live dashboard suggests another test only if two groups
+have at least three videos each with positive views and a recorded value for the chosen metric, and their
+leading medians differ. Opening types use simple wording and punctuation rules. Check the example hooks
+to see the original text. Sample sizes are specific to the metric, and a blank differs from zero.
+These comparisons use your entries and do not fetch TikTok analytics.
 
 ---
 

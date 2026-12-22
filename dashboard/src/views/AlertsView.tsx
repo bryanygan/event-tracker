@@ -5,6 +5,7 @@ import { fmtWhen } from '../App'
 import { PostForm } from './PostsView'
 import { RedraftForm } from './RedraftForm'
 import PostersPanel from './PostersPanel'
+import ResearchPanel from './ResearchPanel'
 import { VinylFacts, VinylSources, VINYL_LABELS, VINYL_STORY_FORMATS } from './VinylView'
 
 export const KIND_LABEL: Record<Alert['kind'], string> = {
@@ -201,7 +202,7 @@ function AnglePicker({ angles, format, instant, disabled, draft }: {
       </div>
       <div className="angle-panel">
         <div className="angle-copy" aria-live="polite">
-          <span className="angle-label">Opening line</span>
+          <span className="angle-label">{angle.series && `${angle.series} · `}Opening line</span>
           <p className="angle-hook">“{angle.hook}”</p>
           {preview ? <ScriptText text={preview.script} /> : <p>{angle.pitch}</p>}
         </div>
@@ -213,6 +214,11 @@ function AnglePicker({ angles, format, instant, disabled, draft }: {
             {preview.onscreen.map((line, i) => <div className="angle-screen" key={i}>{line}</div>)}
             {preview.sources.length > 0 && <p className="small">Check {preview.sources.map((s, i) =>
               <span key={i}>{i > 0 && ' · '}<a href={s.url} target="_blank" rel="noreferrer">{s.label} ↗</a></span>)}</p>}
+            {angle.series && angle.closer && <details className="series-outro">
+              <summary>Optional series ending</summary>
+              <p>{angle.closer}</p>
+              <CopyButton label="Copy title" text={angle.series} /> <CopyButton label="Copy ending" text={angle.closer} />
+            </details>}
           </> : angle.cta && <p>{angle.cta}</p>}
         </div>
       </div>
@@ -229,6 +235,7 @@ export function AlertCard({ alert, busy, job, onRegenerate, onStatus, onDraftCha
   onStatus: (s: Alert['status']) => void; onDraftChange: () => void; explore?: boolean; format?: string
 }) {
   const [showOlder, setShowOlder] = useState(false)
+  const [research, setResearch] = useState(false)
   // Draft progress: "sending" covers the moment between the click and the server accepting the job
   const [sending, setSending] = useState(false)
   const [startError, setStartError] = useState<string | null>(null)
@@ -302,6 +309,11 @@ export function AlertCard({ alert, busy, job, onRegenerate, onStatus, onDraftCha
         </details>
       )}
 
+      {!STATIC && !['team_week', 'big_game', 'things_to_do', 'experience'].includes(alert.kind) &&
+        <details className="web-context" onToggle={(e) => setResearch(e.currentTarget.open)}>
+          <summary>Find my footage & related reporting</summary>
+          {research && <ResearchPanel key={alert.id} alertId={alert.id} />}
+        </details>}
       {alert.kind === 'music_story' && sources.length > 0 && (
         <details className="web-context" open={verification === 'conflicting' || verification === 'unverified'}>
           <summary>Check the reporting{verification && ` · ${NEWS_VERIFY[verification]}`}</summary>

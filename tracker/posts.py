@@ -8,6 +8,7 @@ compared with a week-old one, and unrecorded numbers stay NULL instead of counti
 from __future__ import annotations
 
 import json
+import re
 import statistics
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -86,7 +87,8 @@ def create_post(conn, *, alert_id: int | None = None, draft_id: int | None = Non
         facts = json.loads(alert["facts"])
         fields.setdefault("title", alert["title"])
         fields.setdefault("format", facts.get("format") or alert["kind"])
-        series = alert["series"] or config.SERIES_FOR_FORMAT.get(fields["format"])
+        angle = draft["angle"] if draft_id is not None else None
+        series = alert["series"] or config.SERIES_BY_ANGLE.get(angle) or config.SERIES_FOR_FORMAT.get(fields["format"])
         if series:
             fields.setdefault("series", series)
         snapshot = alert["facts"]
@@ -166,7 +168,9 @@ def checkpoint_snapshots(post: dict) -> dict[str, dict | None]:
 def list_posts(conn, now: datetime | None = None) -> list[dict]:
     """Posts newest first, each with its snapshots (oldest first), checkpoint picks and which checks are due."""
     now = now or datetime.now(timezone.utc)
-    posts = [dict(r) for r in conn.execute("SELECT * FROM posts ORDER BY posted_at DESC, id DESC")]
+    posts = [dict(r) for r in conn.execute(
+        """SELECT p.*, d.angle FROM posts p LEFT JOIN drafts d ON d.id=p.draft_id
+           ORDER BY p.posted_at DESC, p.id DESC""")]
     metrics = defaultdict(list)
     for r in conn.execute("SELECT * FROM post_metrics ORDER BY observed_at, id"):
         metrics[r["post_id"]].append(dict(r))
@@ -195,6 +199,37 @@ def _median(values: list[float]) -> float | None:
 
 
 GROUP_BY = ("format", "video_style", "pillar", "music_format")
+PRIVATE_GROUPS = ("hook_type", "series", "angle")  # only in the live app, never exported as groups
+
+
+def hook_type(hook: str | None) -> str | None:
+    """Group the words actually logged, even if the creator changed the draft."""
+    text = (hook or "").strip().strip("“\"").casefold()
+    if not text:
+        return None
+    if re.search(r"\b(pick one|which one|would you rather)\b|\bor\b[^?]*\?", text):
+        return "Choice"
+    if "?" in text or re.match(r"(what|who|how|where|why|when|which)\b", text):
+        return "Question"
+    if re.match(r"(?:(?:my |the )?top )?(?:\d+|two|three|four|five)\b", text):
+        return "Numbered list"
+    if re.match(r"(look|watch|listen|stop|save|set|check|don't|don’t|mark|circle)\b", text):
+        return "Direct instruction"
+    if re.match(r"(i|my|we|our)\b", text):
+        return "Personal story"
+    return "Statement"
+
+
+def _examples(measured: list[tuple[dict, dict]]) -> dict:
+    """One concrete opening per metric from this checkpoint, only for the private dashboard."""
+    examples = {}
+    for k in METRICS:
+        candidates = [(p["hook"], s[k] * 1000 / s["views"] if k in RATE_METRICS else s[k])
+                      for p, s in measured if p["hook"] and s[k] is not None]
+        if candidates:
+            hook, value = max(candidates, key=lambda item: item[1])
+            examples[k] = {"hook": hook, "value": round(value, 1)}
+    return examples
 
 
 def group_name(post: dict, group_by: str) -> str | None:
@@ -202,7 +237,13 @@ def group_name(post: dict, group_by: str) -> str | None:
     decides it: album announcement, collab...), music posts only."""
     from .music_formats import format_key
     music = (post["format"] or "") in config.MUSIC_KINDS
+    if group_by == "hook_type":
+        return hook_type(post.get("hook"))
+    if group_by in ("series", "angle"):
+        return post.get(group_by) or None
     if group_by == "pillar":
+        if (post["format"] or "").startswith("archive_"):
+            return "archive"
         return "music" if music else "vinyl" if (post["format"] or "").startswith("vinyl_") else "events"
     if group_by == "music_format":
         return format_key({**(post["facts_snapshot"] or {}), "format": post["format"]}) if music else None
@@ -213,8 +254,8 @@ def analytics(conn, group_by: str = "format", now: datetime | None = None) -> di
     """Compare groups of posts at the same age. Medians, not averages, so one breakout video doesn't
     define a format. Groups with fewer than ANALYTICS_MIN_POSTS posts at a checkpoint are marked
     `enough: False`: there, the numbers describe those posts, they don't predict anything."""
-    if group_by not in GROUP_BY:
-        raise PostError(f"group_by must be one of {', '.join(GROUP_BY)}")
+    if group_by not in GROUP_BY + PRIVATE_GROUPS:
+        raise PostError(f"group_by must be one of {', '.join(GROUP_BY + PRIVATE_GROUPS)}")
     groups: dict[str, list[dict]] = defaultdict(list)
     for p in list_posts(conn, now):
         name = group_name(p, group_by)
@@ -224,13 +265,18 @@ def analytics(conn, group_by: str = "format", now: datetime | None = None) -> di
     for name, posts in sorted(groups.items()):
         row = {"group": name, "posts": len(posts), "checkpoints": {}}
         for cp in CHECKPOINTS:
-            snaps = [s for p in posts if (s := checkpoint_snapshots(p)[cp]) and s["views"]]
+            measured = [(p, s) for p in posts if (s := checkpoint_snapshots(p)[cp]) and s["views"]]
+            snaps = [s for _, s in measured]
             rates = {k: _median([s[k] * 1000 / s["views"] for s in snaps if s[k] is not None]) for k in RATE_METRICS}
             row["checkpoints"][cp] = {
                 "n": len(snaps),
                 "enough": len(snaps) >= config.ANALYTICS_MIN_POSTS,
                 "median_views": _median([s["views"] for s in snaps]),
                 "per_1k_views": rates,
+                "completion_rate": _median([s["completion_rate"] for s in snaps if s["completion_rate"] is not None]),
+                "avg_watch_seconds": _median([s["avg_watch_seconds"] for s in snaps if s["avg_watch_seconds"] is not None]),
+                "samples": {k: sum(s[k] is not None for s in snaps) for k in METRICS},
+                **({"examples": _examples(measured)} if group_by in PRIVATE_GROUPS else {}),
             }
         rows.append(row)
     return {"group_by": group_by, "min_posts": config.ANALYTICS_MIN_POSTS,

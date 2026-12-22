@@ -99,6 +99,27 @@ def test_a_short_trim_beats_its_longer_original_and_the_batch_is_stable(conn, vi
     assert more["batch"] == 1 and more["cards"] == p["cards"] and more["note"].startswith("That's every fresh pick")
 
 
+def test_idea_matches_only_assigned_playable_footage_without_touching_daily_picks(conn, videos):
+    sid = setup_night(conn, videos, acts=("Velvet Static", "Moth Parade"), splits={"Velvet Static": "22:00"})
+    assert not clips.for_artists(conn, ["Moth Parade", "Velvet"])
+    [card] = clips.for_artists(conn, ["VELVET STATIC"])
+    assert card["matched_artist"] == "Velvet Static" and card["duration_ms"] // 1000 == 9
+    assert "private:" not in str(card)
+    assert not conn.execute("SELECT 1 FROM clip_actions").fetchone()
+    assert not conn.execute("SELECT 1 FROM clip_picks").fetchone()
+    clips.act(conn, card["moment_id"], "skipped")
+    assert not clips.for_artists(conn, ["Velvet Static"])
+    conn.execute("UPDATE media SET act_position=1 WHERE uuid IN ('orig','trim')")
+    [trim] = clips.for_artists(conn, ["Moth Parade"])
+    assert trim["duration_ms"] // 1000 == 12
+    posted = clips.act(conn, trim["moment_id"], "posted")
+    assert not clips.for_artists(conn, ["Moth Parade"])
+    clips.undo(conn, posted["id"])
+    assert clips.for_artists(conn, ["Moth Parade"])
+    conn.execute("UPDATE shows SET status='unconfirmed' WHERE id=?", (sid,))
+    assert not clips.for_artists(conn, ["Moth Parade"])
+
+
 def test_card_facts_and_copy_are_verified_only_and_notes_stay_private(conn, videos):
     setup_night(conn, videos, acts=("Velvet Static", "Moth Parade"), splits={"Velvet Static": "22:00"})
     cards = {c["duration_ms"] // 1000: c for c in clips.picks(conn, DAY)["cards"]}
