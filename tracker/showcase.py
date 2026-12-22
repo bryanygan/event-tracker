@@ -30,6 +30,7 @@ STATUS_FILE = config.DATA_DIR / "showcase_status.json"
 
 # Keys dropped wherever they appear: listening history, private notes, costs
 PRIVATE_KEYS = {"my_plays", "your_plays", "plays", "seen_live", "my_bucket", "tier", "notes", "cost_usd",
+                "note", "instructions", "trend_notes",
                 "month_cost_usd", "drafting", "publish", "edit_url", "error", "metrics_due",
                 "image_url",  # show posters and artist photos belong to their owners: not on the public site
                 "your_notes", "clips"}  # archive (backstop: drop_archive removes archive items whole)
@@ -86,6 +87,11 @@ def drop_archive(value, alert_ids: frozenset = frozenset()):
 def clean(value):
     """A copy with the private keys removed and play counts scrubbed out of every string."""
     if isinstance(value, dict):
+        # The trend text also appears verbatim in the search explanation and sometimes the top reasons.
+        if value.get("components") and value.get("trend_notes"):
+            private = {c["why"] for c in value["components"] if c.get("key") == "search"}
+            value = {**value, "components": [c for c in value["components"] if c.get("key") != "search"],
+                     "reasons": [r for r in value.get("reasons", []) if r not in private]}
         return {k: clean(v) for k, v in value.items() if k not in PRIVATE_KEYS}
     if isinstance(value, list):
         return [clean(v) for v in value]

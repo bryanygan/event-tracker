@@ -36,3 +36,17 @@ def test_leaks_finds_env_values_hosts_and_play_counts(tmp_path, monkeypatch):
 def test_publish_is_off_without_a_project(monkeypatch):
     monkeypatch.setattr(config, "SHOWCASE_PROJECT", "")
     assert showcase.publish_showcase(None).startswith("skipped")
+
+
+def test_showcase_removes_queue_notes_and_repeated_trend_text():
+    snapshot = {"trend_notes": [{"text": "private trend"}],
+                "components": [{"key": "search", "why": "matched private trend"},
+                               {"key": "timing", "why": "Today"}],
+                "reasons": ["Today", "matched private trend"]}
+    source = {"note": "private idea", "drafts": [{"instructions": {"note": "private request"}}],
+              "opportunity_snapshot": snapshot, **snapshot}
+    public = showcase.clean(source)
+    assert "private" not in json.dumps(public)
+    assert public["reasons"] == ["Today"]
+    assert public["opportunity_snapshot"]["components"] == [{"key": "timing", "why": "Today"}]
+    assert len(source["components"]) == 2
