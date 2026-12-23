@@ -547,3 +547,12 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 - It grades the guesses too: of 10 'probably' that could be checked, 8 held up; 8 of 8 'might' did. A guess is now dropped
   when the post is found in another video.
 - `clip_batch` runs the matching after each batch, comparing only new files. Cards say Posted / Part of this was posted.
+
+## 2026-12-23 — Post matching and library search on main
+
+- `feature/post-videos` and `feature/find-footage` fast-forwarded to `main`, deployed to the PC, branches deleted.
+- `scripts/mac/find_footage.py` searches the whole Photos library around each show, not just the concert album. The results
+  and the enriched export are private (`data/archive/find/`, `data/archive/concert_edits_v2.json`, both git-ignored).
+- Festival set times found on the web can be outdated: check them against a song recognised on that stage.
+- Shazam limits the PC's address after a few hundred quick samples. Use ACRCloud for one-off checks and leave Shazam for batches.
+- First run on the PC: 164 post videos against 1,078 recordings, 68 posts found (44 as before, 24 more in batch 12), plus the 2 found by eye.

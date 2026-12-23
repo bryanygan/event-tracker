@@ -28,9 +28,9 @@ The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 | Searchable ideas and eight video formats with script previews | Live on `main` |
 | Hook analytics, footage matches, research and recurring series | Live on `main`. New feeds populate at the next news check |
 | Post from Archive (concert footage) | Live on `main` |
-| Footage imported | ~880 videos from confirmed nights; about 1,100 more (99 GB) queued in batches of 100 |
+| Footage imported | ~1,080 videos from confirmed nights; about 900 more (82 GB) queued in batches of 100 |
 | Song facts on clips | Live: release year / age, album, Grammys, biggest vs underrated, opened / closed the show, tour stats |
-| Paid spend (footage analysis) | ~$18 of a $40 cap (about $1.70 per 100 videos) |
+| Paid spend (footage analysis) | ~$21 of a $40 cap (about $1.70 per 100 videos) |
 | Next | Finish importing within the PC's free space; add storage for the rest |
 
 Older footage waits for more disk space on the PC; everything else keeps working while it does.
