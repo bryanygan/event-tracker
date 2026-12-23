@@ -511,6 +511,15 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
           {title ? <strong>{title}</strong> : <strong>From the camera roll</strong>}
           {state && <span className="pill new">{state}</span>}
         </div>
+        {initial.maybe_posted?.slice(0, 2).map((p) => (
+          <details key={p.posted_at} className="small muted">
+            <summary>{p.sure ? 'Probably posted' : 'Might have been posted'}{' '}
+              {new Date(p.posted_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+              {p.views != null && ` · ${p.views.toLocaleString()} views`}</summary>
+            “{p.caption}” {p.url && <a href={p.url} target="_blank" rel="noreferrer">See the TikTok ↗</a>}
+            <br />Guessed from the artist, date and length.
+          </details>
+        ))}
         {f.bill && f.bill.length > 0 && (!f.artist || who) && (
           <div className="who">
             <span className="small muted">{f.artist ? 'Who is this?' : 'Who is this? Tap to name the artist on this clip'}</span>

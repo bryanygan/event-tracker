@@ -529,3 +529,8 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 - `scripts/mac/edits_album.py` adds them to a Photos album (Terminal only: this app has no Photos access). Untested on
   the real library until the user runs it.
 - Not covered: edits outside the concert album, and which ones were already posted (no link from a post to its video).
+- Merged and live the same night. Then `post_match.py` (which TikTok a cut probably was) and `catalog_export.py` (a file
+  for another AI agent). First matching rule (same artist, similar length) looked good, 51 matches, but wrong lengths
+  still gave 32: coincidence. Only cuts posted within 7 days of filming beat chance: 13 'probably' (1.7 by chance), 17
+  'might' (5.8). Matching post thumbnails to frames would be better, but it means contacting TikTok: ask first.
+- 1,843 of 2,066 videos have no confirmed artist (nights with several acts and no split).

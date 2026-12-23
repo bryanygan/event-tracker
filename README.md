@@ -120,6 +120,15 @@ iCloud (full quality, no copies made), run this in Terminal on the Mac, and agai
 ~/osxphotos-venv/bin/python scripts/mac/edits_album.py
 ```
 
+A cut may also say **Probably posted** or **Might have been posted**, with the date, views and old caption. That's a
+guess from the artist, the date and the length, since a TikTok export doesn't say which video a post came from.
+
+### Hand your videos to another tool
+
+`python -m tracker.catalog_export` on the PC writes `data/archive/concert_videos.json` and `.csv`: every concert video
+with its show, lineup, setlist, artist, song, good moments and likely posts. Add `--edits` for only your own cuts. The
+JSON explains its own fields and marks guesses as guesses. It lists your concerts, so it stays out of Git.
+
 ### Learn from posted videos
 
 In **Posted**, log the actual hook and enter views and any available metrics near 24 hours or 7 days.

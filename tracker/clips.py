@@ -686,6 +686,11 @@ def edits(conn, after: int | None = None, limit: int | None = None) -> dict:
     skipped = _active(conn, "skipped", since)
     left = [i for i in ids[start:] if i not in skipped]
     cards = [_whole_cut(c) for c in (_card(conn, i) for i in left[:limit]) if c]
+    from . import post_match  # (imports clips)
+    before = post_match.matches(conn)
+    uuids = {r["id"]: r["uuid"] for r in order}
+    for c in cards:
+        c["maybe_posted"] = before.get(uuids[c["moment_id"]], [])
     clip_copy.lead_with_new_angle(cards)
     waiting = len(mine) - len(ready)
     note = f"{len(ready)} of your cuts" + (f". {waiting} more aren't on the PC yet: new batches bring them first."
