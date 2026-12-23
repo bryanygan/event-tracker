@@ -25,13 +25,13 @@ The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 | Area | State |
 |---|---|
 | Event tracking, drafts, What to post, Recaps, Posters, Vinyl, Music news | Live on `main`, running twice a day |
-| Searchable ideas and eight video formats with script previews | On `feature/video-angles`, based on `feature/concert-archive`. Requires the updated API and dashboard |
-| Hook analytics, footage matches, research and recurring series | On the same feature branch. New feeds populate at the next news check |
-| Post from Archive (concert footage) | Live on the PC from the `feature/concert-archive` branch, not merged yet |
+| Searchable ideas and eight video formats with script previews | On `main`. The PC needs to switch to `main`, rebuild the dashboard and restart it |
+| Hook analytics, footage matches, research and recurring series | On `main`, same update. New feeds populate at the next news check |
+| Post from Archive (concert footage) | On `main`. The PC was last running it from `feature/concert-archive` |
 | Footage imported | ~880 videos from confirmed nights; about 1,100 more (99 GB) queued in batches of 100 |
 | Song facts on clips | Live: release year / age, album, Grammys, biggest vs underrated, opened / closed the show, tour stats |
 | Paid spend (footage analysis) | ~$16 of a $40 cap (about $1.70 per 100 videos) |
-| Next | Finish importing within the PC's free space; add storage for the rest; merge the archive branch |
+| Next | Finish importing within the PC's free space; add storage for the rest; switch the PC to `main` |
 
 Older footage waits for more disk space on the PC; everything else keeps working while it does.
 

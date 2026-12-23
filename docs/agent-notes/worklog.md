@@ -502,3 +502,9 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   and never create a daily batch. Private analytics groups and the research endpoint stay off static exports.
 - Verified the four RSS feeds against their robots files and ingested them into an in-memory database.
   Added tests with invented stories, synthetic clips and sample posts. Verified dashboard interactions in jsdom.
+
+## 2026-12-22 — Archive and video angles on main
+
+- Squash-merged `feature/concert-archive`, then cherry-picked the `feature/video-angles` commits, so the old commit
+  with real names stays out of `main`. Resulting tree matched the tested branch; 552 tests and both builds passed.
+- The branches still exist on GitHub: the PC runs from the archive branch until it switches to `main`.
