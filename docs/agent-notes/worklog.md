@@ -519,3 +519,13 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   data/archive/moments-backup-*.json on the PC. PROMPT_VERSION stays 1: raising it would pay for every video again.
 - Open: research feed articles (WXPN, Song Exploder) also reach `stories.py`, so they can count as a second source.
 - Open: `gemini.PRICE_IN/OUT` double on 2027-01-01; set GEMINI_PRICE_IN_PER_M / _OUT_ then or the cap undercounts.
+
+## 2026-12-23 — My edits
+
+- The user's own cuts (often already posted) are worth reusing. `clips.edited_media`: edited in Photos, or a shorter copy
+  saved from a longer original; exact copies don't count. 259 in the concert album, 110 on the PC.
+- Post from Archive has a My edits tab (`clips.edits`): whole cut by default, includes ones Gemini rejected, stays after
+  posting. `clip_batch.pick` takes the user's cuts first: the 149 missing are the next two batches (the first is 5.3 GB).
+- `scripts/mac/edits_album.py` adds them to a Photos album (Terminal only: this app has no Photos access). Untested on
+  the real library until the user runs it.
+- Not covered: edits outside the concert album, and which ones were already posted (no link from a post to its video).

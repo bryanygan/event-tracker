@@ -646,6 +646,63 @@ def picks(conn, day: date | None = None, view: str = "today") -> dict:
     return {"day": day.isoformat(), "view": "today", "batch": batch, "cards": cards, "note": _note(conn, cards)}
 
 
+def edited_media(conn) -> list[dict]:
+    """The videos you cut yourself: edited in Photos, or a shorter copy saved from a longer recording. The same video
+    saved twice isn't a cut."""
+    rows = [dict(r) for r in conn.execute(
+        """SELECT m.uuid, m.edited, m.duplicate_of, m.duration, o.duration AS original FROM media m
+           LEFT JOIN media o ON o.uuid = m.duplicate_of
+           WHERE m.removed = 0 AND m.kind = 'video' AND (m.edited = 1 OR m.duplicate_of IS NOT NULL)
+           ORDER BY m.taken_at, m.uuid""")]
+    return [r for r in rows if r["edited"]
+            or abs((r["original"] or 0) - (r["duration"] or 0)) >= config.ARCHIVE_EXACT_COPY_SECONDS]
+
+
+def edits(conn, after: int | None = None, limit: int | None = None) -> dict:
+    """"My edits": your own cuts, to post again with new words. Best first, the ones posted from here last. Unlike
+    Today, they stay after posting, don't rotate daily, and open on the whole cut: you already chose the part.
+    after: the last card you have (moment_id), for the next page."""
+    limit = limit or _batch_size()
+    mine = {r["uuid"]: r for r in edited_media(conn)}
+    best: dict[str, tuple] = {}
+    ready = set()
+    for r in conn.execute(
+            """SELECT mo.*, r.uuid, r.version, r.duration_ms, me.favorite, me.edited, me.duplicate_of
+               FROM moments mo JOIN renditions r ON r.id = mo.rendition_id AND r.fingerprint = mo.fingerprint
+               JOIN media me ON me.uuid = r.uuid"""):
+        # an edit made in Photos is only its edited file; the untouched original isn't your cut
+        if r["uuid"] not in mine or (r["edited"] and r["version"] != "edited"):
+            continue
+        ready.add(r["uuid"])
+        r = dict(r)
+        rank = (ORIGIN_RANK.get(r["origin"], 5), -_score(r, 0), r["id"])
+        if r["uuid"] not in best or rank < best[r["uuid"]][0]:
+            best[r["uuid"]] = (rank, r)
+    posted = _active(conn, "posted")
+    order = sorted((r for _, r in best.values()), key=lambda r: (r["id"] in posted, -_score(r, 0), r["id"]))
+    ids = [r["id"] for r in order]
+    start = ids.index(after) + 1 if after in ids else 0  # skipped ones keep their place, so pages never shift
+    since = (datetime.now(timezone.utc) - timedelta(days=config.ARCHIVE_SKIP_DAYS)).isoformat()
+    skipped = _active(conn, "skipped", since)
+    left = [i for i in ids[start:] if i not in skipped]
+    cards = [_whole_cut(c) for c in (_card(conn, i) for i in left[:limit]) if c]
+    clip_copy.lead_with_new_angle(cards)
+    waiting = len(mine) - len(ready)
+    note = f"{len(ready)} of your cuts" + (f". {waiting} more aren't on the PC yet: new batches bring them first."
+                                          if waiting else ".")
+    return {"day": _today().isoformat(), "view": "edits", "batch": None, "cards": cards, "more": len(left) > limit,
+            "note": note if ready or waiting else "No edited or trimmed videos in your concert album yet."}
+
+
+def _whole_cut(card: dict) -> dict:
+    """The card opened on the full video, with the analysed moment one tap away (too long to export: left alone)."""
+    s, e, full = card["start_ms"], card["end_ms"], card["duration_ms"]
+    if (s, e) == (0, full) or full > config.ARCHIVE_EXPORT_MAX_SECONDS * 1000:
+        return card
+    moment = {"id": card["moment_id"], "start_ms": s, "end_ms": e, "reason": card["reason"]}
+    return {**card, "start_ms": 0, "end_ms": full, "other_moments": [moment, *card["other_moments"]]}
+
+
 def _note(conn, cards: list[dict]) -> str | None:
     if not conn.execute("SELECT 1 FROM renditions LIMIT 1").fetchone():
         return ("No videos are ready yet. Export a few from the Mac (scripts/mac/export_clips.py) and import them "
@@ -1143,6 +1200,7 @@ def main(argv=None) -> None:
     p = sub.add_parser("thumbs", help="add preview images exported by scripts/mac/export_thumbs.py")
     p.add_argument("folder")
     sub.add_parser("status", help="what's ready")
+    sub.add_parser("edits", help="Photos ids of the videos you cut yourself (scripts/mac/edits_album.py reads this)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING)
     with closing(db.connect()) as conn:
@@ -1153,6 +1211,9 @@ def main(argv=None) -> None:
                 print(json.dumps(import_folder(conn, args.folder), indent=1))
             elif args.cmd == "thumbs":
                 print(json.dumps(import_thumbs(conn, args.folder)))
+            elif args.cmd == "edits":
+                for r in edited_media(conn):
+                    print(r["uuid"])
             else:
                 n = conn.execute("SELECT COUNT(*) n, COALESCE(SUM(duration_ms), 0) ms FROM renditions").fetchone()
                 m = conn.execute("SELECT COUNT(*) FROM moments").fetchone()[0]

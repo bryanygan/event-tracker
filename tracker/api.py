@@ -729,9 +729,11 @@ def research_material(alert_id: int | None = None, c=Depends(get_db)):
 
 
 @app.get("/api/archive/picks")
-def archive_picks(view: str = "today", c=Depends(get_db)):
+def archive_picks(view: str = "today", after: int | None = None, c=Depends(get_db)):
+    if view == "edits":
+        return clips.edits(c, after=after)
     if view not in ("today", "saved"):
-        raise HTTPException(400, "view is today or saved")
+        raise HTTPException(400, "view is today, saved or edits")
     return clips.picks(c, view=view)
 
 

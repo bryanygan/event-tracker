@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type ArtistSuggestion, type ClipActionKind, type ClipCard, type Picks, type Research, type SongRelation,
+import { api, type ArtistSuggestion, type ClipActionKind, type ClipCard, type Picks, type PicksView, type Research, type SongRelation,
          type SongSuggestion } from '../api'
 import ClipTimeline from './ClipTimeline'
 
@@ -53,7 +53,7 @@ export function RelatedFootage({ clips, reload }: { clips: Research['clips']; re
 }
 
 export default function PostView() {
-  const [view, setView] = useState<'today' | 'saved'>('today')
+  const [view, setView] = useState<PicksView>('today')
   const [data, setData] = useState<Picks | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -61,15 +61,22 @@ export default function PostView() {
   const [sound, setSound] = useState(false)
   const [active, setActive] = useState<number | null>(null)
 
+  const latest = useRef(0)
+  const grew = useRef(false)
   const load = useCallback(async (v = view) => {
     setError('')
-    try { setData(await api.picks(v)) } catch (e) { setError((e as Error).message) }
+    // tabs can be switched faster than they load: only the latest request may fill the page
+    const turn = ++latest.current
+    try {
+      const d = await api.picks(v)
+      if (turn === latest.current) setData(d)
+    } catch (e) { if (turn === latest.current) setError((e as Error).message) }
   }, [view])
   useEffect(() => { load() }, [load])
 
   // back from another app: put you on the card you were on
   useEffect(() => {
-    if (!data) return
+    if (!data || grew.current) { grew.current = false; return }
     // open on a card: the one you were on (back from TikTok or Photos), else the first
     const last = Number(sessionStorage.getItem(STORE + 'active'))
     const el = (last && document.getElementById(`clip-${last}`)) || document.querySelector('.clip-card')
@@ -82,27 +89,46 @@ export default function PostView() {
     setBusy(false)
   }
 
+  // the next page of My edits goes below the cards you have
+  const showMore = async () => {
+    if (!data?.cards.length) return
+    const turn = latest.current
+    setBusy(true)
+    try {
+      const next = await api.picks('edits', data.cards[data.cards.length - 1].moment_id)
+      if (turn === latest.current) {
+        const have = new Set(data.cards.map((c) => c.moment_id))
+        grew.current = true
+        setData({ ...next, cards: [...data.cards, ...next.cards.filter((c) => !have.has(c.moment_id))] })
+      }
+    } catch (e) { setError((e as Error).message) }
+    setBusy(false)
+  }
+
   const say = (t: Toast) => { setToast(t); window.setTimeout(() => setToast((x) => (x === t ? null : x)), 6000) }
 
   return (
     <div className="post-archive">
       <div className="toolbar post-toolbar">
         <div className="seg" role="tablist">
-          {(['today', 'saved'] as const).map((v) => (
-            <button key={v} className={view === v ? 'tab active' : 'tab'} onClick={() => { setView(v); load(v) }}>
-              {v === 'today' ? 'Today' : 'Saved'}
+          {(['today', 'saved', 'edits'] as const).map((v) => (
+            <button key={v} className={view === v ? 'tab active' : 'tab'} onClick={() => { if (v === view) load(v); else { setData(null); setView(v) } }}>
+              {{ today: 'Today', saved: 'Saved', edits: 'My edits' }[v]}
             </button>
           ))}
         </div>
         {view === 'today' && <button onClick={more} disabled={busy}>{busy ? 'Finding…' : 'More picks'}</button>}
       </div>
       {error && <p className="error">{error} <button className="link" onClick={() => load()}>Retry</button></p>}
+      {!data && !error && <p className="muted post-note">Loading…</p>}
       {data?.note && <p className="muted post-note">{data.note}</p>}
       {data?.cards.map((c) => (
         <Card key={c.moment_id} card={c} active={active === c.moment_id} sound={sound} setSound={setSound}
               onActive={() => { setActive(c.moment_id); sessionStorage.setItem(STORE + 'active', String(c.moment_id)) }}
-              say={say} reload={() => load()} />
+              say={say} reload={view === 'edits' ? () => {} : () => load()} />
       ))}
+      {view === 'edits' && data?.more && (
+        <button onClick={showMore} disabled={busy}>{busy ? 'Loading…' : 'Show more edits'}</button>)}
       {toast && (
         <div className="toast" role="status">
           {toast.text}

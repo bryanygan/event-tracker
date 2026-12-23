@@ -306,3 +306,41 @@ def test_a_slow_motion_recording_gets_a_30_fps_preview_of_the_same_length(tmp_pa
     [video] = [s for s in ffprobe(dest)["streams"] if s["codec_type"] == "video"]
     assert video["avg_frame_rate"] == "30/1"
     assert abs(float(ffprobe(dest)["format"]["duration"]) - 3) < 0.1
+
+
+def test_my_edits_are_your_own_cuts_opened_whole_and_stay_after_posting(conn, videos, monkeypatch):
+    setup_night(conn, videos)  # "trim" was saved from "orig"; "other" is an ordinary recording
+    late = [item("cut", "2024-05-01T22:30:00-04:00", 12) | {"edited": True},
+            item("late", "2024-05-01T22:50:00-04:00", 9) | {"edited": True}]
+    archive.ingest(conn, [item("orig", "2024-05-01T21:30:00-04:00", 75), item("trim", "2024-05-01T21:30:01-04:00", 12, favorite=True),
+                          item("copy", "2024-05-01T21:30:00-04:00", 75), item("other", "2024-05-01T22:10:00-04:00", 9), *late])
+    clips.add(conn, "cut", videos["long"])              # Photos' original of an edited video: not the cut...
+    clips.add(conn, "cut", videos["trim"], "edited")    # ...this is
+    assert {r["uuid"] for r in clips.edited_media(conn)} == {"trim", "cut", "late"}  # an exact copy isn't a cut
+
+    # a video model picked part of the trim: the card still opens on all of it, that part one tap away
+    trim = conn.execute("SELECT id, fingerprint, duration_ms FROM renditions WHERE uuid='trim'").fetchone()
+    mid = conn.execute("""INSERT INTO moments (rendition_id, fingerprint, origin, start_ms, end_ms, reason, evidence, tags, uses,
+                          quality, issues, created_at) VALUES (?,?,'gemini',2000,8000,'r','e','[]','[]','{}','[]','x')""",
+                       (trim["id"], trim["fingerprint"])).lastrowid
+    out = clips.edits(conn)
+    assert [c["moment_id"] for c in out["cards"]].count(mid) == 1 and len(out["cards"]) == 2 and not out["more"]
+    assert "2 of your cuts. 1 more" in out["note"]      # "late" hasn't been imported
+    card = next(c for c in out["cards"] if c["moment_id"] == mid)
+    assert (card["start_ms"], card["end_ms"]) == (0, trim["duration_ms"])
+    assert (card["other_moments"][0]["start_ms"], card["other_moments"][0]["end_ms"]) == (2000, 8000)
+    assert next(c for c in out["cards"] if c is not card)["version"] == "edited"
+
+    # posting keeps it, at the end; the next page starts after the card you have, even once that one is skipped
+    clips.act(conn, mid, "posted")
+    assert [c["state"] for c in clips.edits(conn)["cards"]] == [None, "posted"]
+    first = clips.edits(conn, limit=1)
+    assert first["more"] and len(first["cards"]) == 1
+    clips.act(conn, first["cards"][0]["moment_id"], "skipped")
+    rest = clips.edits(conn, after=first["cards"][0]["moment_id"], limit=1)
+    assert [c["moment_id"] for c in rest["cards"]] == [mid] and not rest["more"]
+
+    # a cut longer than a clip can be exported opens on the suggested part
+    monkeypatch.setattr(config, "ARCHIVE_EXPORT_MAX_SECONDS", 5)
+    [long] = clips.edits(conn)["cards"]
+    assert (long["start_ms"], long["end_ms"]) == (2000, 8000)

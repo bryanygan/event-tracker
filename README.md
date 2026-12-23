@@ -43,7 +43,7 @@ Open http://127.0.0.1:8765 on the PC, or the same dashboard on your phone throug
 | Tab | What it's for |
 |---|---|
 | **What to post** | Search events, music news, vinyl and footage. Filter by status or format and explore angles before drafting |
-| **Post from Archive** | Your concert clips, one card at a time: play, trim, name the song, pick captions, save the clip |
+| **Post from Archive** | Your concert clips, one card at a time: play, trim, name the song, pick captions, save the clip. **My edits** lists the ones you cut yourself, to post again with new words |
 | **Recaps** | ~150 broad roundups (weeks, weekends, months, holidays, runs of nights), drafted on click |
 | **Alerts & drafts** | Everything the detectors found, with full drafts to edit and approve |
 | **Posted** | Log what you published and compare hooks, angles, series, formats and video styles at the same age |
@@ -108,6 +108,17 @@ not mark them viewed. Matches and the editor stay off the public snapshot.
 and [Song Exploder](https://songexploder.net/). The scheduled news job reads these feeds every 2–12 hours.
 Research shows up to 60 items per source from the past 30 days, or 180 days for Song Exploder, as available.
 Name matches are leads to check. The research panel never adds claims to a draft.
+
+### Reuse your own edits
+
+**Post from Archive → My edits** has every concert video you edited in Photos or trimmed into its own copy, best first.
+Each card opens on your whole cut, with fresh on-screen text and captions. They stay in the list after you post them,
+and new batches import the missing ones first. To get the same videos as a "Concert edits" album in Photos and
+iCloud (full quality, no copies made), run this in Terminal on the Mac, and again whenever you want it updated:
+
+```
+~/osxphotos-venv/bin/python scripts/mac/edits_album.py
+```
 
 ### Learn from posted videos
 

@@ -78,6 +78,17 @@ def test_pick_takes_turns_across_confirmed_nights_favorites_first_and_skips_what
     assert summary["available"] == 4 and summary["nights"] == 2 and summary["favorites"] == 1
 
 
+def test_your_own_cuts_are_imported_before_anything_else(conn):
+    archive.ingest(conn, [item("n1-long", "2024-05-01T21:30:00-04:00", 90), item("n1-trim", "2024-05-01T21:30:01-04:00", 12),
+                          item("n1-fav", "2024-05-01T21:50:00-04:00", 60, favorite=True),
+                          item("n2-edit", "2024-06-01T21:30:00-04:00", 8) | {"edited": True},
+                          item("n2-long", "2024-06-01T21:40:00-04:00", 80)])
+    for r in conn.execute("SELECT id FROM shows").fetchall():
+        archive.confirm(conn, r["id"], artists=["Velvet Static"], venue="Union Transfer")
+    picked, summary = clip_batch.pick(conn, 3)
+    assert [r["uuid"] for r in picked] == ["n1-trim", "n2-edit", "n1-fav"] and summary["edited"] == 2
+
+
 def test_only_current_moments_are_pre_cut_and_replaced_cuts_are_tidied(conn, tmp_path, monkeypatch):
     from tracker import config
     archive.ingest(conn, [item("a", "2024-05-01T21:30:00-04:00", 6)])

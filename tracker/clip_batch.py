@@ -31,8 +31,8 @@ LOCK_WAIT_SECONDS = 600  # the daily pipeline can hold the database for minutes;
 
 def pick(conn, n: int = 100) -> tuple[list[dict], dict]:
     """The next videos worth importing: on confirmed nights, not imported yet, not an exact copy of another (a trim
-    is kept: it's its own edit). Favorites, then edits, then the longest, taking turns across nights so one show
-    doesn't fill the batch. Returns (picked, summary)."""
+    is kept: it's its own edit). Your own cuts go first (edited in Photos, or a saved trim: the My edits tab), then
+    favorites and the longest, taking turns across nights so one show doesn't fill the batch. Returns (picked, summary)."""
     rows = conn.execute("""
         SELECT m.uuid, m.duration, m.favorite, m.edited, m.duplicate_of, m.bytes, s.id AS show_id, s.show_date
         FROM media m JOIN shows s ON s.id = m.show_id AND s.status = 'confirmed'
@@ -41,17 +41,19 @@ def pick(conn, n: int = 100) -> tuple[list[dict], dict]:
     length = {r["uuid"]: r["duration"] for r in conn.execute("SELECT uuid, duration FROM media")}
     rows = [r for r in rows if not (r["duplicate_of"] and abs((length.get(r["duplicate_of"]) or 0) - r["duration"])
                                     < config.ARCHIVE_EXACT_COPY_SECONDS)]
-    by_show = defaultdict(list)
-    for r in sorted(rows, key=lambda r: (-r["favorite"], -r["edited"], -r["duration"])):
-        by_show[r["show_id"]].append(dict(r))
-    order = sorted(by_show, key=lambda s: (-by_show[s][0]["favorite"], -by_show[s][0]["duration"]))
     picked: list[dict] = []
-    while len(picked) < n and any(by_show.values()):
-        for s in order:
-            if by_show[s] and len(picked) < n:
-                picked.append(by_show[s].pop(0))
+    for cuts in (True, False):
+        by_show = defaultdict(list)
+        for r in sorted(rows, key=lambda r: (-r["favorite"], -r["duration"])):
+            if bool(r["edited"] or r["duplicate_of"]) == cuts:
+                by_show[r["show_id"]].append(dict(r))
+        order = sorted(by_show, key=lambda s: (-by_show[s][0]["favorite"], -by_show[s][0]["duration"]))
+        while len(picked) < n and any(by_show.values()):
+            for s in order:
+                if by_show[s] and len(picked) < n:
+                    picked.append(by_show[s].pop(0))
     summary = {"picked": len(picked), "available": len(rows), "nights": len({r["show_id"] for r in picked}),
-               "favorites": sum(r["favorite"] for r in picked), "edited": sum(r["edited"] for r in picked),
+               "favorites": sum(r["favorite"] for r in picked), "edited": sum(bool(r["edited"] or r["duplicate_of"]) for r in picked),
                "minutes": round(sum(r["duration"] for r in picked) / 60), "gb": round(sum(r["bytes"] or 0 for r in picked) / 1e9, 1)}
     return picked, summary
 

@@ -508,7 +508,8 @@ export type Research = {
   reading: { title: string; url: string; excerpt: string | null; seen_at: string; focus: string; outlet: string; match: string | null }[]
   clips: (ClipCard & { matched_artist: string })[]
 }
-export type Picks = { day: string; view: 'today' | 'saved'; batch: number | null; cards: ClipCard[]; note: string | null }
+export type PicksView = 'today' | 'saved' | 'edits'
+export type Picks = { day: string; view: PicksView; batch: number | null; cards: ClipCard[]; note: string | null; more?: boolean }
 export type ClipActionKind = 'viewed' | 'saved' | 'skipped' | 'posted'
 export type ClipActionBody = { action: ClipActionKind; start_ms?: number; end_ms?: number; overlay?: string
   description?: string; post_url?: string; request_key?: string }
@@ -614,7 +615,7 @@ const staticApi = {
   confirmShow: readOnly,
   skipShow: readOnly,
   unskipShow: readOnly,
-  picks: (_view: 'today' | 'saved' = 'today') => Promise.resolve<Picks>({ day: '', view: 'today', batch: null, cards: [], note: null }),
+  picks: (_view: PicksView = 'today', _after?: number) => Promise.resolve<Picks>({ day: '', view: 'today', batch: null, cards: [], note: null }),
   morePicks: readOnly,
   exportClip: readOnly,
   clipAction: readOnly,
@@ -712,7 +713,8 @@ const liveApi = {
   skipShow: (id: number) => req<{ ok: boolean }>(`/api/archive/shows/${id}/skip`, { method: 'POST' }),
   unskipShow: (id: number) => req<{ ok: boolean }>(`/api/archive/shows/${id}/unskip`, { method: 'POST' }),
   research: (id?: number) => req<Research>(id ? `/api/research?alert_id=${id}` : '/api/research'),
-  picks: (view: 'today' | 'saved' = 'today') => req<Picks>(`/api/archive/picks?view=${view}`),
+  picks: (view: PicksView = 'today', after?: number) =>
+    req<Picks>(`/api/archive/picks?view=${view}${after ? `&after=${after}` : ''}`),
   morePicks: () => req<Picks>('/api/archive/picks/next', { method: 'POST' }),
   exportClip: (momentId: number, start_ms: number, end_ms: number) =>
     req<ClipExport>(`/api/archive/moments/${momentId}/export`, { method: 'POST', body: JSON.stringify({ start_ms, end_ms }) }),
