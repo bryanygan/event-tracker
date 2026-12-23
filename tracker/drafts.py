@@ -68,6 +68,10 @@ def draft_alert(conn, alert_id: int, model: str | None = None, angle: str | None
     web-search pass to the research."""
     alert = conn.execute("SELECT * FROM alerts WHERE id=?", (alert_id,)).fetchone()
     facts = json.loads(alert["facts"])
+    if alert["kind"] == config.ARCHIVE_KIND:  # your footage: templated from the caption you picked, no model
+        from . import archive_ideas
+        progress("Saving the draft")
+        return archive_ideas.draft(conn, alert, facts, angle)
     if alert["kind"] == config.VINYL_KIND:  # researched and written by Claude (vinyl_research.py)
         from . import vinyl_research
         return vinyl_research.draft(conn, alert, facts, progress, instructions, deep=deep)
@@ -201,8 +205,8 @@ def draft_pending(conn, limit: int | None = None) -> list[int]:
     if limit is None:
         limit = MAX_CLAUDE_DRAFTS_PER_RUN if llm.uses_claude() else MAX_DRAFTS_PER_RUN
     ids = [r["id"] for r in conn.execute(
-        "SELECT id FROM alerts WHERE status='new' AND kind NOT IN (?, 'recap') ORDER BY score DESC LIMIT ?",
-        (config.VINYL_KIND, limit))]
+        "SELECT id FROM alerts WHERE status='new' AND kind NOT IN (?, ?, 'recap') ORDER BY score DESC LIMIT ?",
+        (config.VINYL_KIND, config.ARCHIVE_KIND, limit))]  # archive: drafted when you pick a caption
     return _draft_all(conn, ids)
 
 

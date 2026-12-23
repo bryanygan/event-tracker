@@ -345,3 +345,137 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   only "Friday... Saturday...").
 - Four tests had gone stale with the calendar (see gotchas "Tests and the clock"); fixed by passing `now` down.
   451 tests.
+
+## 2026-12-15
+
+- Concert archive step 1 on `feature/concert-archive` (see archive.md): `scripts/mac/export_manifest.py`
+  (osxphotos, metadata only), `tracker/archive.py` (ingest, group into shows, setlist.fm candidates, confirm with
+  opener/headliner splits, skip), tables `shows`, `show_acts`, `media`, `SetlistFmClient.setlists_on`.
+  14 tests in `tests/test_archive.py`. Not wired into `run.py` or the dashboard yet (CLI only).
+- First run against the real Photos library (metadata only, Mac). Fixes from it: album names matched loosely
+  (trailing space), same-night merge of drifted clusters (median positions), tiny shows listed last. New
+  `tracker/archive_list.py`: the user's own show list lined up with the footage's nights (festival anchors,
+  `confirm --from-list`). Real artist names in the step-1 tests/docstring swapped for invented ones. 22 archive
+  tests pass; the full suite on the Mac has the same 7 failures as `main` (time/OS-specific, not archive).
+- Caption-on-clip (P1.5): `tracker/archive_ideas.py` (anniversary / returning artist / daily throwback, captions as
+  angles, templated drafts), `tracker/tiktok_import.py`, archive pillar in the queue and dashboard ("My footage"),
+  archive kept out of the showcase. Checked on real data in a scratch DB and in the dashboard; 9 new tests.
+- Matching on the real footage: 60 shows, 92 setlist.fm calls. New in `archive_list.py`: a night whose setlist.fm
+  candidates name an act from one list block is pinned to it (longest in-order chain), which leaves every listed
+  night with exactly one block. Recaps (`feature/recaps`, which the PC was running) merged to `main` by
+  fast-forward with the user's OK; `main` merged into the archive branch (9 conflicts, both kinds kept). The PC's
+  live checkout switched to `feature/concert-archive` (DB backed up to `data/tracker.pre-archive.db`, dashboard
+  rebuilt, API task restarted), the archive ingested and matched there, TikTok export imported (161 posts).
+  Mac → PC over Tailscale + Windows OpenSSH (key auth, firewall limited to the tailnet). Nothing confirmed yet.
+
+## 2026-12-16
+
+- New direction from the user's handoff brief: clip-first "Post from Archive". Selection fixes in
+  `archive_ideas.py` (trims kept, scored before the cut, no wrong-artist fallback, pitches aren't posts, notes
+  private, "today" only on the day, no "best performance", "tour" only when known). New `tracker/clips.py`
+  (renditions, moments, daily picks, actions with undo, ffmpeg previews/exports), 7 API routes, Post from Archive
+  tab. Demo on a synthetic 65 s portrait video in a scratch DB at phone width: it plays on open, loops
+  24.5-40.2 s, the saved clip is 15.70 s, H.264/AAC 720x1280, no location tag, first frame = source at 24.5 s;
+  Posted + Undo recorded. 13 new tests; full suite 501 passed, the same 3 failures as `main`. Not yet: the Mac
+  export script, ffmpeg on the PC, iCloud/edited retrieval, iPhone timing, analysis.
+- Step 2 on real footage: ffmpeg on the PC (the user OK'd it), `scripts/mac/export_clips.py` (first run handed
+  osxphotos a filename without ".mov", so every file was dropped; fixed). 3 files from 2 iCloud videos (one edited)
+  copied to the PC (117 MB in 4 min over a Tailscale relay) and imported: portrait 1080x1920 HLG HDR, verified
+  facts on the cards, preview range requests 206. A first software cut took 61 s; Quick Sync and pre-cutting
+  bring it to instant for the suggested range and about 9 s for a new one. An edit now beats its original even
+  when the video is also a trim. Still to do: an iCloud download from this session (VS Code needs Photos access).
+- Pilot (20 videos from iCloud via the user's Terminal: VS Code can't get macOS Photos access, it doesn't declare it)
+  imported on the PC. Exports now copy the original stream for a whole clip and match the source bitrate for a cut
+  (first exports were half the bitrate and soft); HDR previews tonemapped after downscaling (long ones overran).
+  The user's phone test: share sheet "Save Video" straight to Photos, colours right.
+- One-tap artist on cards (`media.act_artist`, kept by name), `tracker/analysis.py` (contract + local-audio:
+  band energies, since phone limiters flatten loudness), `tracker/clip_copy.py` (~30 on-screen lines, 6 angles),
+  long recordings rank up (user: they're songs they love). Gemini provider (`tracker/gemini.py`, opt-in, stripped
+  previews only, $2 cap): all 23 pilot renditions for $0.30 on gemini-3.8-flash; it finds countdowns, drops,
+  singalongs and pyro that audio-only analysis can't. Models overshoot the end by up to 0.6 s: trimmed now.
+- "Probably not shows" in My shows show their items (`scripts/mac/export_thumbs.py`: Photos' local thumbnails).
+- Song ID test (ShazamIO, unofficial, audio-only 12 s snippets, not in the repo): 9/20 recognised, 8 consistent
+  with the night's setlist or bill; one fan re-upload caught by the bill check. Not built yet: the user to choose
+  ShazamIO vs ACRCloud.
+- Built song ID (`tracker/songid.py`, ShazamIO on the PC, optional, not in requirements.txt) and clip-written
+  captions (`tracker/clip_writer.py`, text-only Gemini). Song ID needed coverage, not aim: one snippet on each
+  analysed moment found 4/23, three spread 5/23, about one per 10 s (max 6) 8/23, all agreeing with the night's
+  setlist or bill; a fan re-upload was rejected. Misses: clips of 12 s or less (one snippet) and crowd-heavy audio.
+  Clip captions: 179 lines for 26 moments, 3 dropped by the checks, $0.14. Paid total so far $0.44 of the $2 cap.
+- Mac → PC transfers: Tailscale had been relaying (DERP, about 0.5 MB/s). Both ends have easy NAT and UDP (PC
+  router: UPnP), and the PC firewall already allows Tailscale. A few pings were enough for it to go direct:
+  100 MB took 57 s (about 14 Mbps), with 4 parallel copies no faster. The tunnel between the two networks is the
+  limit, not SSH or the disks (Mac uplink 43 Mbps, PC downlink 84 Mbps). NordVPN is installed on the PC but isn't
+  the default route. `scripts/mac/send_to_pc.sh` pings until the path is direct, then copies and imports.
+
+- Song box autofill: that night's setlist first, then Deezer (keyless; its `artist:"..."` filter returns nothing,
+  so the artist's name goes in the query and results are filtered by artist). Picking a song by an act on the bill
+  says who's in the clip. "(feat. ...)" stripped from titles.
+
+## 2026-12-17
+
+- Batch 2: 100 videos (114 files with edits) from the 11 confirmed nights, 13 GB. Copy dropped once when the Mac
+  slept: `send_to_pc.sh` is now resumable (sends only files the PC lacks at the same size), keeps the Mac awake and
+  retries. Direct Tailscale reached 42 Mbps (the Mac's uplink), the relay about 11 Mbps; after sleep it can stay
+  relayed for a while. Song ID: 102 suggested (Shazam 72, ACRCloud 60, about 300 trial requests). Gemini: 112 of
+  114 analysed for $1.60 (2 kept returning ranges past the end of the video: they keep local moments), clip lines
+  $0.68. Paid total $2.87; cap raised to $5 in the PC's .env.
+- One-command batches: `scripts/mac/batch.sh [N]` (Terminal) → `tracker.clip_batch pick` on the PC → export →
+  `send_to_pc.sh` → `clip_batch start` (detached on the PC: an SSH drop mid-import otherwise loses the output, and
+  this morning SSH dropped repeatedly) → the Mac's copy deleted when every file is in. Batch copies on the PC are
+  deleted only when the media folder has the same file (checksum on record, size on disk).
+- Disk: pre-cutting every moment (including ones a later Gemini analysis replaced) took 16.9 GB, more than the
+  sources (14.9 GB). Pre-cuts are now only for the moments cards show, and `clip_batch tidy` (also run after each
+  batch) deletes replaced cuts older than 2 days: freed 12 GB. PC 24 GB free, Mac 43 GB.
+- Batch 3: 100 videos, all imported and analysed (Gemini $1.06, lines $0.60; paid total $4.53, cap raised to $10).
+  Song ID suggested 96/100 (Shazam 40, ACRCloud 56 of Shazam's 60 misses).
+- ACRCloud: the first trial is nearly used up. Song ID now takes several accounts (ACRCLOUD_*, then ACR_HOST1/
+  ACR_ACCESS1/ACR_SECRET1, ACR_HOST2...: trials of people helping with the project) and moves to the next when
+  ACRCloud answers 3001/3003/3014. When none are left it stops without recording "no song", so those videos can
+  be tried again later (before, a used-up key silently marked every remaining video as a miss).
+
+## 2026-12-18 — Post from Archive: trim timeline, save progress, other artists; PC disk full
+
+- Batch 4 failed overnight: the PC's C: was full (0.24 GB free). Cached cuts had grown back to 14.7 GB: every batch
+  pre-cut ~110 moments at the source's bitrate (7-11 GB). Batches no longer pre-cut; cuts are made on demand (a
+  background job the card polls for a progress bar + ETA) and the cache is capped at 3 GB, oldest first
+  (ARCHIVE_EXPORT_CACHE_GB). A batch checks free space before copying (size + 3 GB) and clears old cuts first.
+  The batch log now ends with its FAILED line (the traceback used to follow it, so the Mac's watcher never saw it).
+- Card: one touch timeline (playhead + start/end handles; top of the bar = playhead, lower = nearest handle;
+  zoomed around the range for long recordings), ±0.1 s steps, play button, 🎲 for on-screen text / description,
+  songs by other artists (cover / feature / guest: captions say so; a guest joins the clip's artists), "+ Artist".
+  Checked in WebKit at 402x874 with touch: no sideways scroll, no tap target under 40 px.
+- Under load (the batch's previews at 100% CPU) one cut fell back to software HEVC and took minutes; Quick Sync
+  itself works from the API. The fallback reason is now in the job's notes, the save toast and logs/api.log.
+
+## 2026-12-18 — Song insights for captions
+
+- `tracker/song_insights.py`: facts about a clip's confirmed song, cached in `song_insights`, read by cards without
+  network: first release + album (MusicBrainz recordings), Grammys won / nominated (Wikidata), biggest vs
+  underrated (Deezer top 50), first time / rare / back after N shows on the tour (setlist.fm tour setlists),
+  opened / closed the set (the stored setlist). Lines lead the card's list, `why` names the source; descriptions
+  too; the clip writer gets them as verified facts. Looked up after you confirm or name a song (background),
+  in each batch, or `python -m tracker.song_insights backfill`. A failed source is retried after a day.
+- 15 confirmed songs so far; 14 have insights. Tour insights wait on a setlist.fm key on the PC (only the Mac has
+  one). Stream counts: no free source (Spotify's API only has 0-100 popularity).
+
+## 2026-12-18 — Batches 4 and 5
+
+- Batch 4: 68 new (after the disk-full fix). Batch 5: 54 new; its first import hit 'database is locked' (the 3:30 PM
+  pipeline held the db > 30 s), so batches now connect with LOCK_WAIT_SECONDS = 600. Gemini total $7.01 of $10.
+- Only 12 short clips (5-9 s, 2 nights) are left on confirmed nights: more need confirming in My shows.
+- Song insights: setlist.fm key now on the PC; tour lines live, plus 'played it at all N shows' for staples.
+- 2026-12-18 night: batch 6 stopped on WinError 1392 (NTFS index corruption on C:, first logged 9:01 PM; SSD healthy).
+  Repair-Volume -SpotFix said 'Failed'; 'echo Y| chkdsk C: /spotfix' scheduled it, a restart fixed it (C: Healthy).
+  All services came back; Tailscale took ~1 h to reconnect after boot. Archive files all readable, db quick_check ok.
+
+## 2026-12-19 to 21 — Batches 6-10
+
+- Batches 6-10 added 121 + 88 + 76 + 57 + 99 = 441 videos (~880 total); Gemini $16.23 of $40. 1,097 left (99 GB).
+- Batch 7 stalled for hours: with --download every export went through PhotoKit, which returned nothing for many
+  files already on the Mac. export_clips now copies local files directly and uses PhotoKit only for iCloud-only ones.
+- Batch 10 kept one file: a 4K 120 fps slow-motion video timed out making its preview (the 'HDR tonemap
+  unavailable' warning was really the first attempt timing out). Previews now drop to 30 fps first and the
+  timeout scales with frame rate. Re-ran the batch on the PC (clip_batch start) for that file; it reports the
+  already-pruned files as 'file missing', which is harmless.
+- Gemini still skips 1-5 videos a batch for timestamps past the end of the video ('bad range').

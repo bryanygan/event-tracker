@@ -521,3 +521,47 @@ VINYL_STORY_MODEL = os.getenv("VINYL_STORY_MODEL", "claude-sonnet-5-5").strip()
 VINYL_CHECK_MODEL = os.getenv("VINYL_CHECK_MODEL", "claude-haiku-5-5").strip()
 VINYL_WEB_SEARCHES = 6                # "Dig deeper": web searches per record, at $10 per 1,000
 WEB_SEARCH_PRICE = 0.01
+
+# --- Concert archive (tracker/archive.py): your camera roll grouped into shows ---
+ARCHIVE_DIR = DATA_DIR / "archive"     # put the Mac's concerts_manifest.json here
+ARCHIVE_NIGHT_STARTS_HOUR = 6          # clips before 6 AM belong to the night before (encores, afters)
+ARCHIVE_MAX_GAP_HOURS = 3.0            # a longer gap between clips starts a new show (opener → headliner fits)
+ARCHIVE_MAX_MILES = 1.5                # a clip this far from the show's other clips starts a new show (festivals fit)
+ARCHIVE_SMALL_CLUSTER = 5              # a same-night cluster this small is probably GPS drift or the walk out...
+ARCHIVE_MERGE_MILES = 10               # ...so it rejoins its neighbour within this distance (a different city stays apart)
+ARCHIVE_FESTIVAL_DAY_HOURS = 11        # your list vs your footage: a festival day's footage spans up to this many hours,
+ARCHIVE_FESTIVAL_MIN_HOURS = 4         # ...and at least this many (a run with a shorter day scores lower)
+ARCHIVE_LIST_MISMATCH_HOURS = 2        # ...and each night the list and footage can't pair up between festivals costs this
+ARCHIVE_TINY_SHOW = 2                  # a "show" with this many items or fewer is listed last as probably not a show
+ARCHIVE_DUPLICATE_SECONDS = 2          # a shorter video starting this close to a longer one is a trimmed copy
+ARCHIVE_EXACT_COPY_SECONDS = 0.5       # ...and if it's also this close in length, it's the same video twice
+ARCHIVE_MATCH_MILES = 25               # setlist.fm gives a venue's *city* coordinates, so this is generous
+ARCHIVE_MATCH_SHOWS_PER_RUN = 150      # 1-3 setlist.fm calls each, under its 1,440/day limit
+
+# --- Archive ideas (tracker/archive_ideas.py): caption-on-clip ideas from confirmed shows ---
+ARCHIVE_KIND = "archive"
+ARCHIVE_ANNIVERSARY_LOOKAHEAD_DAYS = 7  # raise "N years ago today" this many days ahead
+ARCHIVE_REPEAT_DAYS = 30               # the daily throwback skips artists you posted or were pitched this recently
+ARCHIVE_CLIPS_PER_IDEA = 5             # clips listed to pull from Photos
+ARCHIVE_ARTISTS_SEEN_HOOK_MIN = 25     # "i've seen N artists live" once N (confirmed acts) is worth saying
+
+# --- Post from Archive (tracker/clips.py): playable clips, picks, clean exports ---
+ARCHIVE_MEDIA_DIR = Path(os.getenv("ARCHIVE_MEDIA_DIR", ARCHIVE_DIR / "media"))  # sources, previews, exports (git-ignored)
+FFMPEG = os.getenv("FFMPEG", "ffmpeg")
+FFPROBE = os.getenv("FFPROBE", "ffprobe")
+ARCHIVE_FFMPEG_TIMEOUT = 300           # seconds before a preview or export is given up on
+# Cut clips are a cache (re-cut on demand in seconds, with a progress bar): kept up to this size, oldest go first.
+# They're cut at the source's bitrate, so a batch's worth of pre-cuts was 7-11 GB and filled the mini PC.
+ARCHIVE_EXPORT_CACHE_GB = float(os.getenv("ARCHIVE_EXPORT_CACHE_GB", "3"))
+ARCHIVE_FREE_MARGIN_GB = 3.0           # an import leaves at least this much free on the media drive
+ARCHIVE_PREVIEW_SHORT_SIDE = 540       # preview width for portrait footage (height for landscape)
+ARCHIVE_PICKS_PER_BATCH = 8            # cards a day (5-10); fewer if there aren't that many worth posting
+ARCHIVE_SKIP_DAYS = 7                  # a skipped moment stays out of picks this long
+ARCHIVE_WHOLE_CLIP_MAX_SECONDS = 60    # an unanalyzed video this short is suggested whole...
+ARCHIVE_UNANALYZED_RANGE_SECONDS = 20  # ...a longer one starts with this much, labelled unanalyzed
+ARCHIVE_EXPORT_MAX_SECONDS = 180       # the longest clip an export will cut
+ARCHIVE_ENCODER = os.getenv("ARCHIVE_ENCODER", "auto")  # auto: Intel Quick Sync if it works, else software; software
+ARCHIVE_PRERENDER = True               # import also cuts each suggested range, so an unchanged "Save video" is instant
+ARCHIVE_LONG_RECORDING_BONUS = 8       # a recording over a minute ranks up: you keep filming the songs you love
+ARCHIVE_ANALYSIS_BUDGET_USD = float(os.getenv("ARCHIVE_ANALYSIS_BUDGET_USD", "2"))  # paid video analysis stops here (all-time)
+ARCHIVE_SONGID_ON_IMPORT = True        # import runs Shazam, then ACRCloud (if its keys are set) on what Shazam missed

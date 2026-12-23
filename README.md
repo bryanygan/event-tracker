@@ -1,14 +1,18 @@
 # Philly Events Tracker
 
-A local content assistant for a Philadelphia events TikTok page. It keeps track of what's coming up in the
-Philly area (concerts first, plus Sixers home games), notices when something is worth a video (a new show
-announced, a presale about to open, a stacked month for a genre, a big weekend), and drafts the hook,
-voiceover script, on-screen text, caption and hashtags for you to review.
+A local content assistant for a Philadelphia events and concerts TikTok page. It does two jobs:
 
-**It's an assistant, not an autopilot: nothing is ever posted automatically.** You review every draft in a
-small dashboard, edit what you like, copy it out and film.
+1. **Tracks what's coming up** in the Philly area (concerts first, plus Sixers and other teams, comedy and
+   things to do), notices when something is worth a video (a new show, a presale about to open, a stacked
+   month, a big weekend, music news), and drafts the hook, script, on-screen text, caption and hashtags.
+2. **Posts from your own concert footage** (*Post from Archive*): it finds the best moments in the videos
+   you've filmed at shows, names the song, writes captions and on-screen text with real facts about the song,
+   and saves a clean clip to your phone.
 
-It runs on a modest Windows mini PC (Intel N95, CPU only) next to other services, with a small local LLM.
+**It's an assistant, not an autopilot: nothing is ever posted automatically.** You review everything in a
+small dashboard, edit what you like, copy it out and post it yourself.
+
+It runs on a modest Windows mini PC (Intel N95) next to other services. A Mac exports footage from Photos.
 The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 
 > Working on this codebase with an AI agent? Start with [docs/agent-notes/](docs/agent-notes/README.md):
@@ -16,7 +20,41 @@ The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 
 ---
 
-## What it finds
+## Current state (2026-12-21)
+
+| Area | State |
+|---|---|
+| Event tracking, drafts, What to post, Recaps, Posters, Vinyl, Music news | Live on `main`, running twice a day |
+| Post from Archive (concert footage) | Live on the PC from the `feature/concert-archive` branch, not merged yet |
+| Footage imported | ~880 videos from confirmed nights; about 1,100 more (99 GB) queued in batches of 100 |
+| Song facts on clips | Live: release year / age, album, Grammys, biggest vs underrated, opened / closed the show, tour stats |
+| Paid spend (footage analysis) | ~$16 of a $40 cap (about $1.70 per 100 videos) |
+| Next | Finish importing within the PC's free space; add storage for the rest; merge the archive branch |
+
+Older footage waits for more disk space on the PC; everything else keeps working while it does.
+
+## The dashboard
+
+Open http://127.0.0.1:8765 on the PC, or the same dashboard on your phone through a Cloudflare Tunnel (see
+[Phone access](#phone-access)).
+
+| Tab | What it's for |
+|---|---|
+| **What to post** | The shortlist: today's best ideas across events, music news and your own footage, each with three hook angles and a draft on click |
+| **Post from Archive** | Your concert clips, one card at a time: play, trim, name the song, pick captions, save the clip |
+| **Recaps** | ~150 broad roundups (weeks, weekends, months, holidays, runs of nights), drafted on click |
+| **Alerts & drafts** | Everything the detectors found, with full drafts to edit and approve |
+| **Posted** | What you posted, with manual metrics and format analytics |
+| **My shows** | Concerts you've been to, grouped from your footage; confirm each night and who played |
+| **Events** | Every upcoming show, searchable, with genre filter and "artists I listen to" |
+| **Runs** | Pipeline runs, source health and warnings |
+| **Calendar**, **Music news**, **Vinyl** | Editorial calendar; new releases and music stories; vinyl ideas from Discogs |
+
+---
+
+## Part 1: event tracking
+
+### What it finds
 
 | Alert | When it fires | Draft written by |
 |---|---|---|
@@ -26,35 +64,33 @@ The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 | **This weekend** | From Wednesday on: the best Fri–Sun shows, mixed across genres | LLM |
 | **Stacked month** | 5+ notable shows in one genre this month (until the 15th) or next | LLM |
 | **Status change** | A notable show is cancelled, postponed, rescheduled or moved | Template + LLM hook |
-| **Home games this week** | Sixers home games for the week, once per week | Template + LLM hook |
-| **Big game** | A marquee opponent visits within 7 days | Template + LLM hook |
+| **Home games this week** / **Big game** | Sixers (and other teams') home games; a marquee opponent within 7 days | Template + LLM hook |
+| **Music news** | Releases and stories from outlets, artists' own channels and catalogs, scored for your lane | LLM |
 
 "Template" means Python writes the script and caption straight from the data, so dates, times and venues are
-right by construction; the model only writes the hook. That's used for the formats where a small model kept
-mixing up facts (e.g. pairing a show date with a presale time).
+right by construction; the model only writes the hook.
 
-## How it works
+### How it works
 
 ```mermaid
 flowchart LR
-    subgraph sources [Sources, twice a day]
-        TM[Ticketmaster<br/>music + basketball]
-        VC[Venue calendars<br/>8 venues' own sites]
-        DZ[Deezer<br/>fan counts]
-        SF[setlist.fm<br/>Philly history]
+    subgraph sources [Sources, scheduled]
+        TM[Ticketmaster]
+        VC[Venue calendars]
+        DZ[Deezer / setlist.fm]
+        NW[News feeds, YouTube,<br/>Deezer + iTunes catalogs]
         LH[Your listening history<br/>optional, local]
     end
     TM --> ST[(SQLite<br/>events + change log)]
     VC --> ST
     DZ --> ST
-    SF --> ST
+    NW --> ST
     ST --> SC[Scoring<br/>notability + your taste]
     LH --> SC
     SC --> DT[Detectors<br/>rules, no AI]
-    DT --> AL[Alerts with<br/>pre-formatted facts]
-    AL --> DR[Drafts<br/>templates + local LLM]
-    DR --> DB[Local dashboard<br/>127.0.0.1:8765]
-    DR --> PG[Read-only snapshot<br/>Cloudflare Pages + Access]
+    DT --> AL[Ideas with<br/>pre-formatted facts]
+    AL --> DR[Drafts<br/>templates + Claude or local LLM]
+    DR --> DB[Dashboard<br/>PC + phone]
 ```
 
 The core rule: **the AI writes, it never fetches or decides facts.** APIs and venue pages provide the data,
@@ -64,35 +100,84 @@ plain rules decide what's worth a video, and the model only turns a small JSON o
 
 | Source | Used for | Access |
 |---|---|---|
-| [Ticketmaster Discovery API](https://developer.ticketmaster.com/) | Concerts within 30 mi of City Hall (240 days ahead), Sixers home games, presale windows, genres | Free key, ~4 calls per run |
-| Venue websites | Shows at rooms that sell through Tixr, DICE or Etix (Underground Arts, MilkBoy, Ardmore Music Hall, Warehouse on Watts, The Ave, Johnny Brenda's, Kung Fu Necktie, PhilaMOCA) | Public pages; robots.txt checked; one request per venue per run |
-| [Deezer](https://developers.deezer.com/api) | Artist popularity (fan counts) | Public, no key |
-| [setlist.fm](https://api.setlist.fm/docs/1.0/index.html) | When an artist last played the Philly area | Free key, non-commercial use, credited in captions |
+| [Ticketmaster Discovery API](https://developer.ticketmaster.com/) | Concerts within 30 mi of City Hall, team home games, comedy, presale windows, genres | Free key |
+| Venue websites | Shows at rooms that sell through Tixr, DICE or Etix (8 venues) | Public pages; robots.txt checked; one request per venue per run |
+| [Deezer](https://developers.deezer.com/api) | Artist popularity, genres, new releases, an artist's top tracks | Public, no key |
+| [setlist.fm](https://api.setlist.fm/docs/1.0/index.html) | Last Philly show, setlists of a night, a tour's setlists | Free key, non-commercial use, credited in captions |
+| News feeds, [YouTube Data API](https://developers.google.com/youtube/v3), iTunes | Music news and new releases | RSS; free key; public |
+| [Discogs](https://www.discogs.com/developers) | Vinyl ideas | Personal token |
+| Instagram (Business Discovery) | Show posters from venues' and artists' posts | Your own creator account, read only |
+| [Perplexity](https://docs.perplexity.ai/) | Optional web context on idea cards | Paid, capped at 10/day |
 | Your listening history (optional) | Boosts artists you play and your genre lane | A local SQLite file, read-only |
 
-AXS, DICE and Tixr don't offer public APIs, so their shows come from the venues' own calendar pages instead
-(most publish schema.org event data). Shows that are also on Ticketmaster are de-duplicated; Ticketmaster's
-copy wins.
+AXS, DICE and Tixr don't offer public APIs, so their shows come from the venues' own calendar pages (most
+publish schema.org event data). Shows also on Ticketmaster are de-duplicated; Ticketmaster's copy wins.
 
 ### Scoring
 
 Each show gets a 0–100 notability score: headliner popularity (Deezer fans, log scale) 50%, venue size 30%,
-tour size 20%. Sixers games score on the opponent and the day of the week instead. If you connect your
-listening history, artists you've played in the last two years get up to +20 and your genre lane +5, and
-artists you play a lot always get new-show and presale alerts, whatever their size.
+tour size 20%. Games score on the opponent and the day of the week. With your listening history connected,
+artists you've played in the last two years get up to +20 and your genre lane +5, and artists you play a lot
+always get new-show and presale alerts, whatever their size.
+
+---
+
+## Part 2: Post from Archive (your concert footage)
+
+```mermaid
+flowchart LR
+    PH[Photos on the Mac<br/>concert album] -->|batch.sh| EX[Export originals<br/>from iCloud]
+    EX -->|copy| PC[PC: import<br/>+ previews]
+    PC --> SID[Song ID<br/>Shazam, then ACRCloud]
+    PC --> GM[Gemini: best moments<br/>+ clip lines]
+    SID --> CARD[Clip cards]
+    GM --> CARD
+    INS[Song facts<br/>MusicBrainz, Wikidata,<br/>Deezer, setlist.fm] --> CARD
+    CARD -->|you| SAVE[Trim, pick copy,<br/>Save to Photos]
+```
+
+1. **My shows** groups your concert videos into nights (by date and place) and lines them up with setlist.fm.
+   You confirm each night and who played; only confirmed nights are imported.
+2. **A batch** (`scripts/mac/batch.sh` on the Mac) exports the next videos from Photos, copies them to the PC
+   and starts the import there. The PC identifies songs, asks Gemini for the best moments and writes clip
+   lines, then deletes both batch copies once every file is safely in.
+3. **Each clip card** plays the moment. You can drag the start, end and playhead on a touch timeline, nudge by
+   0.1 s, confirm or name the song (autofill from the night's setlist, the artist's catalog, or another
+   artist's song as a cover / feature / guest), add more artists, and shuffle captions and on-screen text.
+4. **Save** cuts a clean clip on the PC (progress and ETA shown), downloads it and opens the share sheet to
+   save it to Photos. No text is burned in; you add it in TikTok.
+
+**Song facts.** Once a song is confirmed, cards get lines with something to say, each labelled with its source:
+
+| Line | Source |
+|---|---|
+| "i can't believe *song* is 5 years old already", "*song* (2019) live in 2024" | MusicBrainz first release |
+| "can you believe *song* won a grammy?!" | Wikidata |
+| "*song* is *artist*'s biggest song", "one of *artist*'s most underrated songs" | Deezer top tracks |
+| "first time *artist* performed *song* on the *tour*", "only played it at 4 of 31 shows", "brought it back after 9 shows", "played it at all 31 shows" | setlist.fm tour setlists |
+| "*artist* opened the show with *song*" | The night's setlist |
+
+No line appears without data behind it. Lookups are cached; a source that's down is retried the next day.
+
+**Privacy and cost.** Footage stays on your machines (git-ignored). Only small stripped previews go to Gemini
+and short audio samples to Shazam / ACRCloud. Gemini spend has an all-time cap (`ARCHIVE_ANALYSIS_BUDGET_USD`);
+batches check free space on both machines first and stop cleanly when a disk would fill.
+
+---
 
 ## Keeping facts correct
 
-- The model only sees the alert's facts, already formatted the way a person would say them
+- The model only sees the idea's facts, already formatted the way a person would say them
   ("Sat, Oct 24", "8:00 PM"). It never does date math.
 - **On-screen text is built in Python** from the facts, never by the model.
-- For presales, status changes and Sixers alerts, the **script and caption are templates** too.
+- For presales, status changes and games, the **script and caption are templates** too.
 - `check_facts` flags any date, time, price, number, weekday+date pair, presale-code lookalike or leftover
   `[placeholder]` in the model's text that isn't in the facts. Flagged drafts are retried once; templated
   formats fall back to a template hook. Remaining flags show as a ⚠ on the draft.
 - Crowd-sourced history ("first Philly show since 2019") carries a "verify" note, and an artist with no
-  recorded Philly show is never called a first-timer. If their last Philly show was a festival or radio
-  show, the draft says so ("last time was a 9-act lineup").
+  recorded Philly show is never called a first-timer.
+- Clip captions never claim "best ever", "first time" or "sold out" unless a data source says so, and name a
+  song only once it's confirmed.
 
 It's a tripwire, not a proof: read the script before you film.
 
@@ -102,10 +187,11 @@ It's a tripwire, not a proof: read the script before you film.
 
 ### Requirements
 
-- Windows 10/11 (the scheduling scripts use Task Scheduler; the pipeline itself is plain Python)
-- Python 3.13, Node.js 20+
-- [Ollama](https://ollama.com/) with `qwen2.5:3b` (~2 GB; about a minute per draft on a CPU-only N95)
-- A Ticketmaster Discovery API key. Optional: setlist.fm API key, Cloudflare account
+- **PC:** Windows 10/11 (scheduling uses Task Scheduler), Python 3.13, Node.js 20+, ffmpeg (Intel Quick Sync
+  used when available). Optional: [Ollama](https://ollama.com/) with `qwen2.5:3b` for local drafts.
+- **Mac (for Post from Archive):** Photos, [osxphotos](https://github.com/RhetTbull/osxphotos) in its own venv
+  (`~/osxphotos-venv`), SSH access to the PC.
+- A Ticketmaster Discovery API key. Everything else is optional (see below).
 
 ### Install
 
@@ -115,35 +201,35 @@ cd event-tracker
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 copy .env.example .env          # then fill it in (see below)
-ollama pull qwen2.5:3b
 cd dashboard
 npm install
-npm run build                   # the local dashboard
-npm run build:static            # the read-only snapshot (only if you use Cloudflare Pages)
+npm run build
 cd ..
 .venv\Scripts\python -m pytest -q
 ```
 
 ### Configuration (`.env`)
 
-| Variable | Required | What it's for |
-|---|---|---|
-| `TICKETMASTER_CONSUMER_KEY` | yes | Discovery API key (the "consumer key"; the secret isn't used) |
-| `TICKETMASTER_CONSUMER_SECRET` | no | Kept for possible future use |
-| `SETLISTFM_API_KEY` | no | "First Philly show since …" history |
-| `LISTENING_DB` | no | Path to a play-history SQLite file for the taste boost (see below) |
-| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `PAGES_PROJECT` | no | Read-only web snapshot |
-| `OLLAMA_URL`, `OLLAMA_MODEL`, `DASHBOARD_PORT` | no | Defaults: `http://127.0.0.1:11434`, `qwen2.5:3b`, `8765` |
-| `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | no | Currently unused (Spotify no longer returns popularity or genres to development-mode apps) |
+[`.env.example`](.env.example) lists every setting with a comment. The main ones:
 
-Never commit `.env`; it's gitignored.
+| Variable | What it's for |
+|---|---|
+| `TICKETMASTER_CONSUMER_KEY` | Required. Discovery API key |
+| `ANTHROPIC_API_KEY` | Drafts by Claude (`CLAUDE_MODEL`, capped by `CLAUDE_DAILY_CAP`); without it, Ollama drafts locally |
+| `SETLISTFM_API_KEY` | Philly history, setlists, tour stats for clip lines |
+| `GEMINI_API_KEY`, `ARCHIVE_ANALYSIS_BUDGET_USD` | Post from Archive moments and clip lines, with an all-time spend cap |
+| `ACRCLOUD_HOST` / `_ACCESS_KEY` / `_ACCESS_SECRET` | Song ID after Shazam (more accounts: `ACR_HOST1`…) |
+| `ARCHIVE_MEDIA_DIR`, `ARCHIVE_EXPORT_CACHE_GB` | Where footage lives; how much cut-clip cache to keep (default 3 GB) |
+| `YOUTUBE_API_KEY`, `LAST_FM_API_KEY`, `DISCOGS_TOKEN`, `META_ACCESS_TOKEN`, `PERPLEXITY_API_KEY` | Music news, related artists, Vinyl, Instagram posters, web context |
+| `REMOTE_HOST`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `REMOTE_EMAILS` | Phone access through a Cloudflare Tunnel |
+| `LISTENING_DB` | Path to a play-history SQLite file for the taste boost |
 
-Everything else (search radius, thresholds, venue list and sizes, junk filters, teams, niche genres) lives in
-[`tracker/config.py`](tracker/config.py), with comments.
+Never commit `.env`; it's gitignored. Everything else (radius, thresholds, venues, junk filters, teams,
+genres) lives in [`tracker/config.py`](tracker/config.py), with comments.
 
 **Listening history format.** `LISTENING_DB` points at a SQLite file with a `plays(artist, played_at)` table
-and, optionally, `artist_genres(artist_key, primary_bucket)` for genre buckets. It's opened read-only, and
-nothing from it is copied into the repo or shown to the model; it only changes scores and dashboard badges.
+and, optionally, `artist_genres(artist_key, primary_bucket)`. It's opened read-only; nothing from it is copied
+into the repo or shown to the model.
 
 ### Scheduling
 
@@ -151,13 +237,17 @@ nothing from it is copied into the repo or shown to the model; it only changes s
 powershell -ExecutionPolicy Bypass -File scripts\install_tasks.ps1
 ```
 
-This registers two tasks for the current user, both windowless and at below-normal priority:
+Registers windowless, below-normal-priority tasks for the current user:
 
-- **PhillyEvents-Pipeline**: 6:30 AM and 4:30 PM daily. Presales usually open at 10 AM, so a 72-hour window
-  gives at least a day's notice.
-- **PhillyEvents-Dashboard**: starts the dashboard at logon and restarts it if it crashes.
+| Task | When |
+|---|---|
+| **PhillyEvents-Pipeline** | Twice a day: fetch, score, detect, draft |
+| **PhillyEvents-Midday** | Late morning: a quick check without drafts or lookups |
+| **PhillyEvents-News** | Every 30 minutes: music news feeds |
+| **PhillyEvents-Dashboard** | At logon: the dashboard, restarted if it crashes |
 
-Remove them with `scripts\uninstall_tasks.ps1`. Note that the tasks run whatever branch is checked out.
+They run while you're logged in. Remove them with `scripts\uninstall_tasks.ps1`. The tasks run whatever branch
+is checked out.
 
 ---
 
@@ -165,59 +255,56 @@ Remove them with `scripts\uninstall_tasks.ps1`. Note that the tasks run whatever
 
 | Do this | How |
 |---|---|
-| Review drafts | Open http://127.0.0.1:8765 → **Alerts & drafts** |
-| Browse upcoming shows | **Events** tab (search, genre filter, 🎧 "artists I listen to") |
+| Pick what to post | **What to post** tab |
+| Post a concert clip | **Post from Archive** tab → trim, pick copy, **Save video** |
+| Confirm nights from your footage | **My shows** tab |
+| Import the next footage | On the Mac, in Terminal: `scripts/mac/batch.sh 100` (several: `for i in {1..8}; do scripts/mac/batch.sh 100 \|\| break; done`; resume: `--resume <batch>`) |
+| Refresh song facts | `.venv\Scripts\python -m tracker.song_insights backfill` (batches do this too) |
 | Run the pipeline now | **Run pipeline now** button, or `.venv\Scripts\python -m tracker.run` |
-| Data and alerts only, no LLM | `.venv\Scripts\python -m tracker.run --no-drafts` |
+| Data only, no drafts | `.venv\Scripts\python -m tracker.run --no-drafts` |
 | Replay the last Ticketmaster pull (no API calls) | `.venv\Scripts\python -m tracker.run --from-cache` |
-| Push a fresh web snapshot | **Publish snapshot** button, or `.venv\Scripts\python -m tracker.publish` |
 | Dashboard with hot reload | `cd dashboard; npm run dev` → http://127.0.0.1:5173 |
-| Logs | `logs\pipeline.log` |
+| Logs | `logs\pipeline.log`, `logs\api.log` |
 
-**Review flow:** open an alert, expand **Facts** if something looks off, edit the draft in place, copy the
-hook, script, on-screen text and caption, and set the status (pending → approved → filmed). **New draft**
-asks the model again (about a minute). A ⚠ means the fact checker wants you to look closer.
+`batch.sh` has to run in Terminal: macOS gives Photos access to the app you type in.
 
-## Web snapshot (optional)
+## Phone access
 
-A read-only copy of the dashboard can be published to Cloudflare Pages after every run, so you can review
-drafts on your phone. Edits still happen on the local dashboard.
+The live dashboard (with editing and Post from Archive) is reachable on your phone through a Cloudflare
+Tunnel hostname (`REMOTE_HOST`). Every request needs a verified Cloudflare Access login from an allowed email
+(`REMOTE_EMAILS`); the API checks the Access token itself, so the tunnel alone isn't enough. The dashboard is
+built for an iPhone-sized screen: touch timeline, 44 px targets, the share sheet for saving clips.
 
-1. Create a Cloudflare API token with **Cloudflare Pages: Edit** and **Access: Apps and Policies: Edit**, and
-   set `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `PAGES_PROJECT` in `.env`.
-2. Set up Cloudflare Zero Trust (the free plan is enough), create the Pages project, and lock it with an
-   existing reusable Access policy:
-   `.venv\Scripts\python -m tracker.publish --setup-access "<policy name>"`
-3. Check it's locked: `.venv\Scripts\python -m tracker.publish --check`
-
-**Publishing refuses to upload unless both the site and its per-deployment URLs redirect to the Cloudflare
-Access login.** The snapshot also sends `noindex` headers. (A brand-new project has no hostname until its first
-deploy, so deploy an empty placeholder page first, then check, then publish.)
+There's also a separate **public showcase** (`tracker/showcase.py`): a read-only, cleaned copy for a portfolio,
+with a leak scan before every upload. (An older private Cloudflare Pages snapshot, `tracker/publish.py`, is
+retired but kept.)
 
 ## Project layout
 
 ```
 tracker/
-  config.py            all tunables, with comments
-  run.py               the pipeline (what the scheduler runs)
-  fetchers/
-    ticketmaster.py    Discovery API: window splitting, call budget, name cleanup
-    venue_calendars.py venue pages: JSON-LD reader + HTML parsers, Ticketmaster dedupe
-    deezer.py          artist popularity
-    setlistfm.py       last Philly-area show, lineup size
-  store.py             SQLite upserts and the change log (new / price / status / date / presale / removed)
-  scoring.py           notability score + taste boost
-  listening.py         optional listening-history signal (read-only)
-  detectors.py         rules that turn data into alerts
-  templates.py         template scripts, captions, hooks, hashtags
-  llm.py               Ollama prompts, on-demand start/stop, fact checker
-  drafts.py            draft generation, retries and fallbacks
-  api.py               FastAPI backend for the dashboard (localhost only)
-  publish.py           Cloudflare Pages snapshot + Access guardrail
-dashboard/             React + TypeScript (Vite); `build` = local app, `build:static` = snapshot
-scripts/               Task Scheduler install/uninstall
-tests/                 pytest suite, no network (all external services mocked)
-docs/agent-notes/      handoff notes: status, decisions, gotchas, environment, worklog, venue coverage
+  config.py              all tunables, with comments
+  db.py                  SQLite schema + additive migrations
+  run.py                 the pipeline (what the scheduler runs)
+  fetchers/              Ticketmaster, venue calendars, Deezer, setlist.fm, MusicBrainz, Wikidata, Discogs,
+                         YouTube, iTunes, Last.fm, ListenBrainz, news feeds, experiences
+  store.py, scoring.py   upserts + change log; notability and taste
+  detectors.py           rules that turn data into ideas
+  opportunities.py, angles.py, recaps.py, planner.py    the queue, hook angles, roundups, calendar
+  templates.py, llm.py, drafts.py, redraft.py           templates, Claude/Ollama, fact checker, drafts
+  news.py, music.py, catalog.py, discovery.py           music news pillar
+  posters.py, instagram.py, vinyl.py                    show posters, Instagram, Vinyl tab
+  archive.py, archive_list.py, archive_ideas.py         My shows: footage grouped into nights
+  clips.py, clip_batch.py                               Post from Archive: import, previews, cuts, batches
+  songid.py, song_insights.py                           song ID; facts about confirmed songs
+  gemini.py, analysis.py, clip_writer.py, clip_copy.py  moments, clip lines, captions and on-screen text
+  api.py                 FastAPI backend (localhost; phone access through Cloudflare Access)
+  remote.py, showcase.py phone access check; public showcase
+dashboard/               React 19 + TypeScript (Vite)
+scripts/                 Task Scheduler install/uninstall
+scripts/mac/             batch.sh, Photos export, copy to the PC
+tests/                   pytest, no network (all external services mocked)
+docs/agent-notes/        status, decisions, gotchas, environment, worklog, roadmaps
 ```
 
 ## Testing
@@ -226,34 +313,37 @@ docs/agent-notes/      handoff notes: status, decisions, gotchas, environment, w
 .venv\Scripts\python -m pytest -q
 ```
 
-The suite never touches the network or real accounts: HTTP is mocked, and `tests/conftest.py` blanks every
-key, the venue list, the Cloudflare settings and the listening-history path.
+About 530 tests. The suite never touches the network or real accounts: HTTP is mocked, and
+`tests/conftest.py` blanks every key, the venue list, the Cloudflare settings and the listening-history path.
+Tests use invented artist names.
 
 ## Design notes
 
 - **Runs alongside other services.** The dashboard binds to 127.0.0.1 only. Ollama is started just for
-  drafting and fully stopped afterwards (including its model runner process), so the ~2 GB model isn't held in
-  RAM all day. Tasks run at below-normal priority.
-- **First reads are baselines.** The first Ticketmaster run, and the first read of each new venue, store
-  everything without calling it "new", so day one doesn't flood you with "just announced".
-- **A broken source can't wipe data.** If a venue page fails or changes shape, its existing shows are kept and
-  the dashboard shows a warning.
-- **Small venues mostly stay quiet.** Their shows appear in the Events tab and weekend roundups, but only
-  raise their own alerts when the artist is notable, coming back after years, or someone you listen to.
+  drafting and stopped afterwards. Tasks run at below-normal priority; clip cuts run one at a time.
+- **First reads are baselines.** The first read of a source stores everything without calling it "new".
+- **A broken source can't wipe data.** If a venue page fails or changes shape, its shows are kept and the
+  dashboard shows a warning.
+- **Paid calls are capped and cached** (Claude per day, Perplexity per day, Gemini all-time).
+- **Disk space is guarded.** Cut clips are cached up to a cap; batches check room on both machines first and
+  wait for the database instead of failing when the pipeline is writing.
 
 The full reasoning, including what was tried and rejected, is in
 [docs/agent-notes/decisions.md](docs/agent-notes/decisions.md).
 
 ## Not done yet
 
-- Food, festivals and other things to do (no clean APIs; would need scrapers)
-- More teams: add a Ticketmaster attraction name to `SPORTS_TEAMS` (the basketball feed already includes
-  Villanova and NCAA events)
-- An "under $40 this month" format (only ~15% of Ticketmaster events include prices)
+- More storage on the PC for the rest of the footage (~700 mostly short clips wait for it)
+- Merge Post from Archive into `main`
+- Ratings and notes for favourite shows
+- Stream counts on clip lines (no affordable source yet)
+- Food and festivals (no clean APIs; would need scrapers)
 - Phone notifications for big presales (on hold until the pipeline has run cleanly for a while)
 
 ## Credits
 
-Event data from Ticketmaster and the venues' own websites; popularity from Deezer; concert history from
-[setlist.fm](https://www.setlist.fm/). Drafts are written locally with [Ollama](https://ollama.com/) and
-[Qwen2.5](https://github.com/QwenLM/Qwen2.5).
+Event data from Ticketmaster and the venues' own websites; popularity and top tracks from Deezer; concert
+history and setlists from [setlist.fm](https://www.setlist.fm/); release data from
+[MusicBrainz](https://musicbrainz.org/); awards from [Wikidata](https://www.wikidata.org/); song ID by Shazam
+and [ACRCloud](https://www.acrcloud.com/); moments by Google Gemini; drafts by Claude or, locally,
+[Ollama](https://ollama.com/) with [Qwen2.5](https://github.com/QwenLM/Qwen2.5).

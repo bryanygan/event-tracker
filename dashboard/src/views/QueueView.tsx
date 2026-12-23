@@ -92,6 +92,7 @@ export default function QueueView({ refreshKey, busy, job, summary, onJob, onCha
               <option value="all">Events + music</option>
               <option value="events">Events</option>
               <option value="music">Music news</option>
+              <option value="archive">My footage</option>
             </select>}
         <span className="muted small">
           {recapsTab

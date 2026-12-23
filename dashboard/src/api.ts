@@ -50,7 +50,7 @@ export type Draft = {
 export type Alert = {
   id: number
   key: string
-  kind: 'new_tour' | 'presale_soon' | 'weekend' | 'stacked_month' | 'status_change' | 'team_week' | 'big_game' | 'experience' | 'things_to_do' | 'music_story' | 'new_music_friday' | 'upcoming_albums' | 'emerging_artists' | 'vinyl' | 'recap'
+  kind: 'new_tour' | 'presale_soon' | 'weekend' | 'stacked_month' | 'status_change' | 'team_week' | 'big_game' | 'experience' | 'things_to_do' | 'music_story' | 'new_music_friday' | 'upcoming_albums' | 'emerging_artists' | 'vinyl' | 'recap' | 'archive'
   title: string
   score: number
   facts: { shows?: ShowFacts[]; show?: ShowFacts; [k: string]: unknown }
@@ -245,8 +245,8 @@ export type QueueItem = {
   series: string | null // your series, else the format's default
   series_set: string | null // the series you typed (null = the default)
   format: string
-  lane: 'lane' | 'other' | 'sports' | 'music' | 'local' | 'vinyl'
-  pillar: 'events' | 'music' | 'vinyl' // music: a story you sent or a roundup (music_formats.py); vinyl: vinyl.py
+  lane: 'lane' | 'other' | 'sports' | 'music' | 'local' | 'vinyl' | 'archive'
+  pillar: 'events' | 'music' | 'vinyl' | 'archive' // music: a story you sent or a roundup (music_formats.py); vinyl: vinyl.py; archive: your footage (archive_ideas.py)
   recap_type: string | null // recaps.py (kind 'recap'): genre, underrated, multi_night...
   on_queue: boolean // listed on What to post (every recap is on the Recaps tab)
 }
@@ -439,6 +439,62 @@ export type VinylOverview = {
   records: VinylRecord[]; formats: Record<string, string>; manual_formats: string[]
 }
 
+// --- My shows (tracker/archive_review.py): confirming your concert footage. Local dashboard only. ---
+export type ActRole = 'headliner' | 'opener' | 'guest'
+export type ShowStatus = 'unmatched' | 'suggested' | 'no_match' | 'confirmed' | 'not_a_show'
+export type ListBlock = { number: number; label: string; acts: string[] } // acts headliner first
+export type ArchiveShow = {
+  id: number; show_date: string; status: ShowStatus; place: string | null; city: string | null; state: string | null
+  video_count: number; media_count: number; tiny: boolean; venue: string | null; rating: number | null
+  notes: string | null; list_guess: ListBlock[]; list_exact: boolean
+  setlistfm_top: { venue: string; acts: string[] } | null
+  acts: { artist: string; role: ActRole | null }[] // confirmed bill, billing order
+  items?: { kind: 'photo' | 'video'; time: string; thumb: string | null }[] // "probably not a show" rows only
+}
+export type BillAct = { artist: string; role: ActRole; starts: string } // starts "HH:MM" or ""
+export type ShowDetail = ArchiveShow & {
+  clips: { time: string; kind: 'video' | 'photo'; seconds: number; favorite: boolean; act: number | null; trimmed_copy: boolean }[]
+  candidates: { venue: string; city: string; why: string[]; acts: { artist: string; tour: string | null; songs: number; url: string | null }[] }[]
+  bill: BillAct[]; bill_source: 'confirmed' | 'your list' | 'setlist.fm' | ''
+  venue_suggestion: string | null; venues: string[]; roles: ActRole[]
+}
+export type ShowSave = { acts: BillAct[]; venue: string | null; rating: number | null; notes: string | null }
+export type ShowSaved = { acts: string[]; venue: string | null; assigned: number; unassigned: number
+  ideas: { new_ideas?: number } & Record<string, unknown> }
+
+// Post from Archive (tracker/clips.py): a playable moment from your own footage, ranges in whole milliseconds.
+export type ClipLine = { key: string; text: string; why: string }
+export type SongSuggestion = { title: string; artist: string; source: 'setlist' | 'search'; other?: boolean }
+export type SongRelation = 'cover' | 'feature' | 'guest'
+export type ArtistSuggestion = { artist: string; source: 'bill' | 'search' }
+
+export type ClipCard = {
+  moment_id: number; rendition_id: number; version: 'original' | 'edited'
+  preview_url: string; poster_url: string
+  duration_ms: number; start_ms: number; end_ms: number
+  analyzed: boolean; reason: string | null; evidence: string | null; stale: boolean
+  facts: { artist?: string; venue?: string; year?: number; role?: string; headliners?: string[]; bill?: string[]
+           artist_source?: 'you' | 'split' | 'only act'; song?: string
+           song_artist?: string; song_relation?: SongRelation; with?: string[]; guests?: string[] }
+  hdr: boolean; has_audio: boolean
+  alternatives: { id: number; uuid: string; version: string; duration_ms: number }[]
+  other_moments: { id: number; start_ms: number; end_ms: number; reason: string | null }[]
+  song: { title: string; artist: string | null; act: string | null; on_setlist: number
+          status: 'suggested' | 'confirmed' | 'rejected'; provider: string; relation: SongRelation | null } | null
+  setlist: string[]
+  state: 'saved' | 'skipped' | 'posted' | null
+  saved: { start_ms: number; end_ms: number; overlay: string | null; description: string | null } | null
+  overlays: ClipLine[]; descriptions: string[]; hashtags: string[]
+}
+export type Picks = { day: string; view: 'today' | 'saved'; batch: number | null; cards: ClipCard[]; note: string | null }
+export type ClipActionKind = 'viewed' | 'saved' | 'skipped' | 'posted'
+export type ClipActionBody = { action: ClipActionKind; start_ms?: number; end_ms?: number; overlay?: string
+  description?: string; post_url?: string; request_key?: string }
+export type ClipActionRow = { id: number; moment_id: number; action: string; undone_at: string | null }
+export type ClipExport = { export_id: number; url: string; bytes: number; seconds: number }
+export type ExportJob = { id: string; state: 'waiting' | 'cutting' | 'done' | 'failed'; progress: number; elapsed: number
+  result: ClipExport | null; error: string | null; notes: string[] }
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...init })
   if (!res.ok) {
@@ -530,6 +586,25 @@ const staticApi = {
   candidatesIdea: readOnly,
   addWatch: readOnly,
   updateWatch: readOnly,
+  archiveShows: (_which: 'waiting' | 'confirmed' | 'skipped' | 'all' = 'waiting') => Promise.resolve<ArchiveShow[]>([]),
+  archiveShow: readOnly,
+  confirmShow: readOnly,
+  skipShow: readOnly,
+  unskipShow: readOnly,
+  picks: (_view: 'today' | 'saved' = 'today') => Promise.resolve<Picks>({ day: '', view: 'today', batch: null, cards: [], note: null }),
+  morePicks: readOnly,
+  exportClip: readOnly,
+  clipAction: readOnly,
+  undoClipAction: readOnly,
+  setClipArtist: readOnly,
+  decideClipSong: readOnly,
+  nameClipSong: readOnly,
+  songSearch: async (_momentId: number, _q: string, _signal?: AbortSignal): Promise<SongSuggestion[]> => [],
+  startExport: readOnly,
+  exportJob: readOnly,
+  addClipArtist: readOnly,
+  removeClipArtist: readOnly,
+  artistSearch: async (_momentId: number, _q: string, _signal?: AbortSignal): Promise<ArtistSuggestion[]> => [],
 }
 
 const liveApi = {
@@ -606,6 +681,39 @@ const liveApi = {
     req<{ id: number }>('/api/watchlist', { method: 'POST', body: JSON.stringify({ name, tier, aliases }) }),
   updateWatch: (id: number, fields: WatchPatch) =>
     req<WatchArtist>(`/api/watchlist/${id}`, { method: 'PATCH', body: JSON.stringify(fields) }),
+  archiveShows: (which: 'waiting' | 'confirmed' | 'skipped' | 'all' = 'waiting') =>
+    req<ArchiveShow[]>(`/api/archive/shows?which=${which}`),
+  archiveShow: (id: number) => req<ShowDetail>(`/api/archive/shows/${id}`),
+  confirmShow: (id: number, body: ShowSave) =>
+    req<ShowSaved>(`/api/archive/shows/${id}/confirm`, { method: 'POST', body: JSON.stringify(body) }),
+  skipShow: (id: number) => req<{ ok: boolean }>(`/api/archive/shows/${id}/skip`, { method: 'POST' }),
+  unskipShow: (id: number) => req<{ ok: boolean }>(`/api/archive/shows/${id}/unskip`, { method: 'POST' }),
+  picks: (view: 'today' | 'saved' = 'today') => req<Picks>(`/api/archive/picks?view=${view}`),
+  morePicks: () => req<Picks>('/api/archive/picks/next', { method: 'POST' }),
+  exportClip: (momentId: number, start_ms: number, end_ms: number) =>
+    req<ClipExport>(`/api/archive/moments/${momentId}/export`, { method: 'POST', body: JSON.stringify({ start_ms, end_ms }) }),
+  clipAction: (momentId: number, body: ClipActionBody) =>
+    req<ClipActionRow>(`/api/archive/moments/${momentId}/feedback`, { method: 'POST', body: JSON.stringify(body) }),
+  undoClipAction: (actionId: number) => req<ClipActionRow>(`/api/archive/actions/${actionId}/undo`, { method: 'POST' }),
+  setClipArtist: (momentId: number, artist: string | null) =>
+    req<ClipCard>(`/api/archive/moments/${momentId}/act`, { method: 'POST', body: JSON.stringify({ artist }) }),
+  decideClipSong: (momentId: number, confirm: boolean) =>
+    req<ClipCard>(`/api/archive/moments/${momentId}/song`, { method: 'POST', body: JSON.stringify({ confirm }) }),
+  nameClipSong: (momentId: number, title: string, artist?: string, relation?: SongRelation) =>
+    req<ClipCard>(`/api/archive/moments/${momentId}/song`, { method: 'POST', body: JSON.stringify({ title, artist, relation }) }),
+  // the cut runs on the PC in the background: start it, then poll for its progress
+  startExport: (momentId: number, start_ms: number, end_ms: number) =>
+    req<ExportJob>(`/api/archive/moments/${momentId}/export-job`, { method: 'POST', body: JSON.stringify({ start_ms, end_ms }) }),
+  exportJob: (jobId: string) => req<ExportJob>(`/api/archive/export-jobs/${jobId}`),
+  addClipArtist: (momentId: number, artist: string, role?: 'guest') =>
+    req<ClipCard>(`/api/archive/moments/${momentId}/artists`, { method: 'POST', body: JSON.stringify({ artist, role }) }),
+  removeClipArtist: (momentId: number, artist: string) =>
+    req<ClipCard>(`/api/archive/moments/${momentId}/artists?artist=${encodeURIComponent(artist)}`, { method: 'DELETE' }),
+  artistSearch: (momentId: number, q: string, signal?: AbortSignal) =>
+    req<ArtistSuggestion[]>(`/api/archive/moments/${momentId}/artist-search?q=${encodeURIComponent(q)}`, { signal }),
+  // as you type a song: that night's setlist first, then Deezer (the clip's artist's songs when known)
+  songSearch: (momentId: number, q: string, signal?: AbortSignal) =>
+    req<SongSuggestion[]>(`/api/archive/moments/${momentId}/song-search?q=${encodeURIComponent(q)}`, { signal }),
 }
 
 export const api: typeof liveApi = STATIC ? { ...staticApi, publish: readOnly } : liveApi

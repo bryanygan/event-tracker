@@ -323,3 +323,19 @@
 - First real pass on a DB copy: 22 venues, 183 of 797 upcoming shows there matched; 54 of 85 open event ideas got
   an Instagram poster (14 had a listing poster before). Artist accounts (MusicBrainz handle) were only tested
   offline: Meta's meter was at 75% by then.
+
+- `.timeline` is the My shows histogram's class (index.css, display:flex): a new component's class named the same
+  collapsed the clip trim bar to 0 px wide. Prefix new component classes (clip-tl).
+- Pre-cutting every analysed moment at full bitrate filled the mini PC's disk (14.7 GB of cuts). Exports are a
+  capped cache now; check free space before anything copies a batch in.
+
+- Last.fm's artist.getTopTracks now answers error 33 "Pro Required" (paid subscription): use Deezer's
+  /artist/{id}/top for popularity. Wikidata's SPARQL service timed out (30 s) on exactly the award-winning songs;
+  its plain API (wbsearchentities + wbgetentities) answers in under a second.
+- One MusicBrainz client per process: a new client per item doesn't share the 1 request/s spacing and gets 503s.
+- Photos access (osxphotos) belongs to the app you type in: a script the agent opens in Terminal via osascript still
+  gets 'auth_status = 2' (denied). The user has to start batch.sh in Terminal themselves.
+- Editing the PC's .env with PowerShell 5 Set-Content -Encoding utf8 adds a BOM (breaks the first key if it isn't a
+  comment). Edit it with Python instead, or strip the BOM after.
+- WinError 1392 'file or directory is corrupted' = NTFS damage: Repair-Volume -Scan, then 'echo Y| chkdsk C: /spotfix'
+  + restart (Repair-Volume -SpotFix can't schedule it for C:). API/pipeline tasks only run with Admin logged in.

@@ -36,6 +36,9 @@ def angles_for(facts: dict) -> list[dict]:
     if fmt in config.MUSIC_KINDS:  # music ideas have their own (music_formats.py, roadmap M6)
         from . import music_formats
         return music_formats.angles_for(facts)
+    if (fmt or "").startswith("archive_"):  # your footage: each caption option is an angle (archive_ideas.py)
+        from . import archive_ideas
+        return archive_ideas.angles_for(facts)
     if fmt == "recap":  # recaps.py
         from . import recaps
         return recaps.angles_for(facts)

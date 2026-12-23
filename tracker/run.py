@@ -20,8 +20,8 @@ from contextlib import closing, contextmanager
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 
-from . import (config, context, db, detectors, drafts, genres, instagram, posters, publish, recaps, showcase, store, vinyl,
-               watchlist)
+from . import (archive_ideas, config, context, db, detectors, drafts, genres, instagram, posters, publish, recaps,
+               showcase, store, vinyl, watchlist)
 from .fetchers import deezer, setlistfm
 from .fetchers import ticketmaster as tm
 from .fetchers import experiences, venue_calendars
@@ -206,6 +206,7 @@ def run(from_cache: bool = False, make_drafts: bool = True, conn=None, midday: b
                 log.warning("Watchlist refresh failed: %s", exc)
         if not (midday or from_cache):  # vinyl pillar: Discogs sync within budget, then this period's ideas
             log.info("Vinyl: %s", vinyl.refresh(conn))  # never raises
+            log.info("Archive ideas: %s", archive_ideas.refresh(conn))  # never raises; nothing until shows are confirmed
             try:
                 log.info("Posters: %d saved or retried", posters.prefetch(conn))
             except Exception as exc:

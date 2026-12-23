@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import threading
 import time
 from collections import Counter
@@ -18,19 +19,39 @@ from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from . import (angles, config, context, db, discovery, drafts, health, instagram, listening, llm, manual_events,
+from . import (angles, archive_ideas, archive_review, clips, config, context, db, discovery, drafts, health, instagram, listening, llm, manual_events,
                music, news, opportunities, planner, posters, posts, publish, recaps, redraft, remote, scoring, search,
                trends, vinyl, watchlist)
 from .scoring import upcoming_events
 
 log = logging.getLogger(__name__)
 app = FastAPI(title="Philly Events Tracker")
+
+
+def _log_to_file() -> None:
+    """The dashboard runs windowless (pythonw): keep the tracker's warnings in logs/api.log (a cut that fell back to
+    software, a fetch that failed), or they're lost."""
+    from logging.handlers import RotatingFileHandler
+    pkg = logging.getLogger("tracker")
+    if any(isinstance(h, RotatingFileHandler) for h in pkg.handlers):
+        return
+    config.LOG_DIR.mkdir(parents=True, exist_ok=True)
+    h = RotatingFileHandler(config.LOG_DIR / "api.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8")
+    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    h.setLevel(logging.WARNING)
+    pkg.addHandler(h)
+    if pkg.level == logging.NOTSET or pkg.level > logging.WARNING:
+        pkg.setLevel(logging.WARNING)
+
+
+if sys.stderr is None or Path(sys.executable).stem.lower() == "pythonw":  # the scheduled task: no console at all
+    _log_to_file()
 DIST = config.ROOT / "dashboard" / "dist"
 
 # This API is only for the dashboard on this PC. Without these checks any website open in your browser could
@@ -173,14 +194,15 @@ def source_health(c=Depends(get_db)):
 
 @app.get("/api/alerts")
 def list_alerts(status: str = "open", limit: int = 100, kind: str = "", ids: str = "", c=Depends(get_db)):
-    """Ideas for the Alerts tab. Vinyl ideas live on the Vinyl tab and recaps on the Recaps tab: they're left out
-    unless kind=vinyl / kind=recap. kind=any is every idea. `ids` (comma-separated): just these, of any kind, for
-    "What to post" and Recaps, which open whichever cards they list."""
+    """Ideas for the Alerts tab. Vinyl ideas live on the Vinyl tab, recaps on the Recaps tab and archive ideas (your
+    footage) on What to post: they're left out unless kind=vinyl / recap / archive. kind=any is every idea. `ids`
+    (comma-separated): just these, of any kind, for "What to post" and Recaps, which open whichever cards they list."""
     where = {"open": "a.status != 'dismissed'", "dismissed": "a.status = 'dismissed'", "all": "1=1"}.get(status)
     if where is None:
         raise HTTPException(400, "status must be open, dismissed or all")
     pillar, args = {config.VINYL_KIND: ("a.kind = ?", [config.VINYL_KIND]), "recap": ("a.kind = 'recap'", []),
-                    "any": ("1=1", [])}.get(kind, ("a.kind NOT IN (?, 'recap')", [config.VINYL_KIND]))
+                    config.ARCHIVE_KIND: ("a.kind = ?", [config.ARCHIVE_KIND]), "any": ("1=1", [])}.get(
+        kind, ("a.kind NOT IN (?, ?, 'recap')", [config.VINYL_KIND, config.ARCHIVE_KIND]))
     if ids:
         try:
             wanted = [int(x) for x in ids.split(",") if x.strip()]
@@ -614,6 +636,223 @@ def update_manual_event(event_id: int, body: ManualEventFields, c=Depends(get_db
 def delete_manual_event(event_id: int, c=Depends(get_db)):
     _manual_call(manual_events.archive, c, event_id)
     return {"ok": True}
+
+
+# --- My shows: confirming your concert footage (archive_review.py). Local only: nothing here is in the snapshot. ---
+
+class ArchiveAct(BaseModel):
+    artist: str
+    role: str = "opener"   # headliner, opener, guest
+    starts: str = ""       # "HH:MM": clips from then on are this act's; blank = not split
+
+
+class ArchiveSave(BaseModel):
+    acts: list[ArchiveAct]
+    venue: str | None = None
+    rating: int | None = None   # 1-5, yours; null clears it
+    notes: str | None = None
+
+
+def _archive_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/archive/shows")
+def archive_shows(which: str = "waiting", c=Depends(get_db)):
+    return _archive_call(archive_review.overview, c, which)
+
+
+@app.get("/api/archive/shows/{show_id}")
+def archive_show(show_id: int, c=Depends(get_db)):
+    return _archive_call(archive_review.detail, c, show_id)
+
+
+@app.post("/api/archive/shows/{show_id}/confirm")
+def archive_confirm(show_id: int, body: ArchiveSave, c=Depends(get_db)):
+    result = _archive_call(archive_review.save, c, show_id, [a.model_dump() for a in body.acts], body.venue,
+                           body.rating, body.notes)
+    result["ideas"] = archive_ideas.refresh(c)  # never raises: new footage ideas show up on What to post now
+    return result
+
+
+@app.post("/api/archive/shows/{show_id}/skip")
+def archive_skip(show_id: int, c=Depends(get_db)):
+    _archive_call(archive_review.skip, c, show_id)
+    return {"ok": True}
+
+
+@app.post("/api/archive/shows/{show_id}/unskip")
+def archive_unskip(show_id: int, c=Depends(get_db)):
+    _archive_call(archive_review.unskip, c, show_id)
+    return {"ok": True}
+
+
+# --- Post from Archive (clips.py): picks, previews, clean exports. Private like My shows: opaque ids only, every
+# file resolved server-side under the media folder, never a static directory, never in the snapshot. ---
+
+class ClipRange(BaseModel):
+    start_ms: int | None = None
+    end_ms: int | None = None
+
+
+class ClipAction(ClipRange):
+    action: str                  # viewed, saved, skipped, posted
+    overlay: str | None = None
+    description: str | None = None
+    post_url: str | None = None
+    request_key: str | None = None
+
+
+def _clip_call(fn, *args, **kwargs):
+    try:
+        return _archive_call(fn, *args, **kwargs)
+    except clips.MediaError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.get("/api/archive/picks")
+def archive_picks(view: str = "today", c=Depends(get_db)):
+    if view not in ("today", "saved"):
+        raise HTTPException(400, "view is today or saved")
+    return clips.picks(c, view=view)
+
+
+@app.post("/api/archive/picks/next")
+def archive_more_picks(c=Depends(get_db)):
+    return clips.more(c)
+
+
+@app.get("/api/archive/media/{rendition_id}/{kind}")
+def archive_media(rendition_id: int, kind: str, c=Depends(get_db)):
+    """The phone preview (range requests, so it seeks) or its poster frame."""
+    if kind not in ("preview", "poster"):
+        raise HTTPException(404)
+    path = clips.media_file(c, rendition_id, kind)
+    if path is None:
+        raise HTTPException(404, "not on this PC")
+    return FileResponse(path, media_type="video/mp4" if kind == "preview" else "image/jpeg",
+                        headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/api/archive/thumbs/{uuid}")
+def archive_thumb(uuid: str):
+    """A small preview image of one Photos item (location stripped on the Mac), for My shows."""
+    path = clips.thumb_path(uuid)
+    if path is None:
+        raise HTTPException(404, "no preview for this item")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@app.post("/api/archive/moments/{moment_id}/export")
+def archive_export(moment_id: int, body: ClipRange, c=Depends(get_db)):
+    """Cut the clean clip (a few seconds; the same range again is instant). Downloading never marks it posted."""
+    return _clip_call(clips.export, c, moment_id, body.start_ms, body.end_ms)
+
+
+@app.post("/api/archive/moments/{moment_id}/export-job")
+def archive_export_job(moment_id: int, body: ClipRange):
+    """Start the cut in the background; poll /api/archive/export-jobs/{id} for its progress (the card's bar)."""
+    return clips.start_export(moment_id, body.start_ms, body.end_ms)
+
+
+@app.get("/api/archive/export-jobs/{job_id}")
+def archive_export_job_status(job_id: str):
+    job = clips.export_job(job_id)
+    if job is None:
+        raise HTTPException(404, "that cut isn't running any more: try again")
+    return job
+
+
+@app.get("/api/archive/exports/{export_id}")
+def archive_export_file(export_id: int, c=Depends(get_db)):
+    found = clips.export_file(c, export_id)
+    if found is None:
+        raise HTTPException(404, "export not found")
+    return FileResponse(found[0], media_type="video/mp4", filename=found[1],
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@app.post("/api/archive/moments/{moment_id}/feedback")
+def archive_feedback(moment_id: int, body: ClipAction, c=Depends(get_db)):
+    return _clip_call(clips.act, c, moment_id, body.action, start_ms=body.start_ms, end_ms=body.end_ms,
+                      overlay=body.overlay, description=body.description, post_url=body.post_url,
+                      request_key=body.request_key)
+
+
+class ClipSong(BaseModel):
+    confirm: bool | None = None  # yes: the card's suggested song is right (captions may name it); no: it isn't
+    title: str | None = None     # or: you type the song yourself
+    artist: str | None = None    # the song's artist, when you picked a suggestion
+    relation: str | None = None  # someone else's song: cover / feature / guest
+
+
+@app.get("/api/archive/moments/{moment_id}/song-search")
+def archive_song_search(moment_id: int, q: str = "", c=Depends(get_db)):
+    """Autofill for the song box: that night's setlist first, then Deezer (the clip's artist's songs if known)."""
+    return _clip_call(clips.song_search, c, moment_id, q)
+
+
+@app.post("/api/archive/moments/{moment_id}/song")
+def archive_clip_song(moment_id: int, body: ClipSong, background: BackgroundTasks, c=Depends(get_db)):
+    """Saved at once; this clip's written captions are redone after the response (they need a model call)."""
+    if body.title is not None:
+        card = _clip_call(clips.name_song, c, moment_id, body.title, rewrite=False, artist=body.artist,
+                          relation=body.relation)
+    elif body.confirm is not None:
+        card = _clip_call(clips.decide_song, c, moment_id, body.confirm, rewrite=False)
+    else:
+        raise HTTPException(400, "send confirm or title")
+    background.add_task(clips.rewrite_later, moment_id)
+    return card
+
+
+class ClipArtist(BaseModel):
+    artist: str | None = None    # one of that night's acts; null = "not sure"
+
+
+@app.post("/api/archive/moments/{moment_id}/act")
+def archive_clip_act(moment_id: int, body: ClipArtist, background: BackgroundTasks, c=Depends(get_db)):
+    """You say who's in this clip (one tap on the card). Returns the card with its new facts and template captions
+    at once; the lines written from this clip are redone in the background and show on the next load."""
+    card = _clip_call(clips.assign_act, c, moment_id, body.artist, rewrite=False)
+    background.add_task(clips.rewrite_later, moment_id)
+    return card
+
+
+class ClipExtraArtist(BaseModel):
+    artist: str
+    role: str | None = None      # guest (came out) or null (just "with")
+
+
+@app.get("/api/archive/moments/{moment_id}/artist-search")
+def archive_artist_search(moment_id: int, q: str = "", c=Depends(get_db)):
+    """Autofill for "+ add an artist": the night's other acts first, then Deezer."""
+    return _clip_call(clips.artist_search, c, moment_id, q)
+
+
+@app.post("/api/archive/moments/{moment_id}/artists")
+def archive_add_artist(moment_id: int, body: ClipExtraArtist, background: BackgroundTasks, c=Depends(get_db)):
+    """Another artist in this clip. Returns the card; its written lines are redone in the background."""
+    card = _clip_call(clips.add_artist, c, moment_id, body.artist, body.role, rewrite=False)
+    background.add_task(clips.rewrite_later, moment_id)
+    return card
+
+
+@app.delete("/api/archive/moments/{moment_id}/artists")
+def archive_remove_artist(moment_id: int, artist: str, background: BackgroundTasks, c=Depends(get_db)):
+    card = _clip_call(clips.remove_artist, c, moment_id, artist, rewrite=False)
+    background.add_task(clips.rewrite_later, moment_id)
+    return card
+
+
+@app.post("/api/archive/actions/{action_id}/undo")
+def archive_undo(action_id: int, c=Depends(get_db)):
+    return _clip_call(clips.undo, c, action_id)
 
 
 @app.get("/api/genres")

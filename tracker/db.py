@@ -556,17 +556,219 @@ CREATE TABLE IF NOT EXISTS llm_calls (
     cost_usd REAL,
     error TEXT                      -- set when the call failed (it still counts against the cap)
 );
+
+-- Your concert camera roll (tracker/archive.py). Metadata only, read from the manifest your Mac exports
+-- (scripts/mac/export_manifest.py); the videos stay in iCloud until you pick one to post.
+CREATE TABLE IF NOT EXISTS shows (
+    id INTEGER PRIMARY KEY,
+    show_date TEXT NOT NULL,        -- YYYY-MM-DD: the night it started (clips before 6 AM count as the night before)
+    starts_at TEXT,                 -- first clip, UTC ISO
+    ends_at TEXT,                   -- last clip, UTC ISO
+    lat REAL, lon REAL,             -- average of the clips that have a location
+    place TEXT,                     -- Apple's place name for most of the clips (often the venue)
+    city TEXT, state TEXT, country TEXT,
+    media_count INTEGER NOT NULL DEFAULT 0,
+    video_count INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'unmatched',  -- unmatched, suggested, no_match, confirmed, not_a_show
+    candidates TEXT,                -- JSON: setlist.fm's setlists that night nearby, grouped by venue (archive.match)
+    candidates_checked_at TEXT,
+    venue TEXT,                     -- set when you confirm
+    rating INTEGER,                 -- your 1-5, for "would I see them again" and rankings. Never guessed.
+    notes TEXT,                     -- your words about the night; drafts may quote your opinion only from here
+    confirmed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_shows_date ON shows(show_date);
+
+-- Who played a confirmed show. position 0 = headliner.
+CREATE TABLE IF NOT EXISTS show_acts (
+    show_id INTEGER NOT NULL REFERENCES shows(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    artist TEXT NOT NULL,
+    mbid TEXT,                      -- MusicBrainz id from setlist.fm (NULL when typed by hand)
+    setlistfm_id TEXT,
+    setlistfm_url TEXT,             -- credit setlist.fm wherever its data is shown
+    tour TEXT,
+    songs TEXT,                     -- JSON list of song names in set order (tape intros left out); for song ID later
+    starts_local TEXT,              -- your split: clips from this local time on belong to this act (YYYY-MM-DDTHH:MM)
+    role TEXT,                      -- headliner, opener, guest (several headliners = a joint show). NULL: older rows,
+                                    -- read as first = headliner, the rest openers
+    PRIMARY KEY (show_id, position)
+);
+
+CREATE TABLE IF NOT EXISTS media (
+    uuid TEXT PRIMARY KEY,          -- Apple Photos id: the same in every export, used to download one file later
+    filename TEXT NOT NULL,         -- original name, e.g. IMG_4821.MOV
+    kind TEXT NOT NULL,             -- video, photo
+    taken_at TEXT NOT NULL,         -- UTC ISO
+    taken_local TEXT NOT NULL,      -- wall-clock time where it was taken (YYYY-MM-DDTHH:MM:SS), for splits
+    lat REAL, lon REAL,
+    place TEXT, city TEXT, state TEXT, country TEXT,
+    duration REAL,                  -- seconds; NULL for photos (and if Photos didn't record it)
+    width INTEGER, height INTEGER,
+    edited INTEGER NOT NULL DEFAULT 0,      -- trimmed or edited inside Photos
+    cloud_only INTEGER NOT NULL DEFAULT 0,  -- original not downloaded to the Mac at export time
+    bytes INTEGER,
+    favorite INTEGER NOT NULL DEFAULT 0,
+    labels TEXT,                    -- JSON: Apple's image labels
+    show_id INTEGER REFERENCES shows(id) ON DELETE SET NULL,
+    act_position INTEGER,           -- show_acts.position it belongs to; NULL = not split yet
+    act_artist TEXT,                -- you said which act this clip is (Post from Archive): kept by name, so it
+                                    -- survives the bill being reordered; wins over split times
+    duplicate_of TEXT,              -- uuid of a longer video that started the same moment (a trimmed copy)
+    removed INTEGER NOT NULL DEFAULT 0,     -- 1 = gone from the album in the latest manifest (kept, never deleted)
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_media_taken ON media(taken_at);
+CREATE INDEX IF NOT EXISTS idx_media_show ON media(show_id);
+
+-- Post from Archive (tracker/clips.py). Video bytes live under ARCHIVE_MEDIA_DIR, never in here.
+-- A rendition is one exact file of a video: Photos' original, or its edit as rendered (an edit has its own
+-- timeline). Its preview is made from that file, so preview, ranges and exports all share one timeline.
+CREATE TABLE IF NOT EXISTS renditions (
+    id INTEGER PRIMARY KEY,
+    uuid TEXT NOT NULL,             -- media.uuid
+    version TEXT NOT NULL,          -- original, edited
+    fingerprint TEXT NOT NULL,      -- sha256 of the source file: a new edit gets a new one
+    source_path TEXT NOT NULL,      -- relative to ARCHIVE_MEDIA_DIR: the full-quality file exports are cut from
+    preview_path TEXT,              -- small H.264 copy for the phone, same timeline, no location metadata
+    poster_path TEXT,
+    duration_ms INTEGER NOT NULL,   -- measured by ffprobe
+    width INTEGER, height INTEGER,  -- as displayed (rotation applied)
+    has_audio INTEGER NOT NULL DEFAULT 1,
+    hdr INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    UNIQUE (uuid, version)
+);
+
+-- A stretch of a rendition worth posting. origin: whole (an unanalyzed clip, suggested whole or from the start),
+-- or the analysis that found it. Stale once the rendition's fingerprint changes.
+CREATE TABLE IF NOT EXISTS moments (
+    id INTEGER PRIMARY KEY,
+    rendition_id INTEGER NOT NULL REFERENCES renditions(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    reason TEXT, evidence TEXT,
+    tags TEXT, uses TEXT, quality TEXT, issues TEXT,  -- JSON
+    created_at TEXT NOT NULL,
+    UNIQUE (rendition_id, fingerprint, origin, start_ms, end_ms)
+);
+
+-- The day's cards, so a refresh shows the same batch and "More picks" moves on.
+-- One analysis of one rendition (tracker/analysis.py), cached by fingerprint + provider + version. A corrupt
+-- response is status 'failed'; a valid "nothing worth posting" is 'ready' with a rejection_reason.
+CREATE TABLE IF NOT EXISTS analyses (
+    id INTEGER PRIMARY KEY,
+    rendition_id INTEGER NOT NULL REFERENCES renditions(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL,
+    provider TEXT NOT NULL,         -- local-audio, fixture, or a model
+    version INTEGER NOT NULL,
+    status TEXT NOT NULL,           -- ready, failed
+    error TEXT, summary TEXT, rejection_reason TEXT,
+    cost_usd REAL,                  -- for paid providers; 0/NULL locally
+    created_at TEXT NOT NULL,
+    UNIQUE (rendition_id, fingerprint, provider, version)
+);
+
+-- Song ID for a rendition (tracker/songid.py): what Shazam heard, checked against that night's setlist and bill.
+-- A song is only named in copy once you confirm it (status confirmed). One row per rendition version, so a
+-- "nothing recognised" is cached too (title NULL).
+CREATE TABLE IF NOT EXISTS clip_songs (
+    rendition_id INTEGER NOT NULL REFERENCES renditions(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL,
+    title TEXT, artist TEXT,        -- as Shazam has them (title spelled as the setlist has it when it's there)
+    act TEXT,                       -- the act on that night's bill it belongs to, if any
+    on_setlist INTEGER NOT NULL DEFAULT 0,
+    hits INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL,           -- none (nothing usable), suggested, confirmed, rejected
+    provider TEXT NOT NULL,         -- shazamio
+    checked_at TEXT NOT NULL,
+    PRIMARY KEY (rendition_id, fingerprint)
+);
+
+-- Facts about confirmed songs for insightful captions (tracker/song_insights.py): kind song (MusicBrainz release,
+-- Wikidata awards, Last.fm top tracks; key = artist key|song) or tour (setlist.fm: that tour's setlists; key =
+-- mbid|tour). JSON, refreshed after a while.
+CREATE TABLE IF NOT EXISTS song_insights (
+    kind TEXT NOT NULL,
+    key TEXT NOT NULL,
+    data TEXT NOT NULL,
+    checked_at TEXT NOT NULL,
+    PRIMARY KEY (kind, key)
+);
+
+-- More than one artist in a clip (Post from Archive): the act is media.act_artist; these are the others you added,
+-- from the bill or not (a guest brought out). role: guest (came out for a song) or NULL (just "with").
+CREATE TABLE IF NOT EXISTS media_artists (
+    uuid TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    role TEXT,
+    added_at TEXT NOT NULL,
+    PRIMARY KEY (uuid, artist)
+);
+
+-- Extra on-screen lines and descriptions written from what a video model saw in this moment (clip_writer.py).
+-- Cached per moment and per the facts they were written from: a new artist or confirmed song writes them again.
+CREATE TABLE IF NOT EXISTS moment_copy (
+    moment_id INTEGER NOT NULL REFERENCES moments(id) ON DELETE CASCADE,
+    facts_hash TEXT NOT NULL,
+    model TEXT NOT NULL, prompt_version INTEGER NOT NULL,
+    overlays TEXT NOT NULL,         -- JSON [{text, angle}], each passed the fact check
+    descriptions TEXT NOT NULL,     -- JSON [text]
+    dropped INTEGER NOT NULL DEFAULT 0,   -- lines the fact check removed
+    cost_usd REAL, created_at TEXT NOT NULL,
+    PRIMARY KEY (moment_id, facts_hash, prompt_version)
+);
+
+CREATE TABLE IF NOT EXISTS clip_picks (
+    day TEXT NOT NULL,
+    batch INTEGER NOT NULL,
+    rank INTEGER NOT NULL,
+    moment_id INTEGER NOT NULL REFERENCES moments(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (day, batch, rank)
+);
+
+-- What you did with a moment: viewed, saved (for later), skipped, exported (downloaded), posted.
+-- Each is separate: a download is never a post. Undo sets undone_at; nothing is deleted.
+CREATE TABLE IF NOT EXISTS clip_actions (
+    id INTEGER PRIMARY KEY,
+    moment_id INTEGER NOT NULL REFERENCES moments(id) ON DELETE CASCADE,
+    action TEXT NOT NULL,
+    start_ms INTEGER, end_ms INTEGER,
+    overlay TEXT, description TEXT, post_url TEXT,
+    request_key TEXT UNIQUE,        -- the phone's id for the tap: a repeated tap is the same action
+    created_at TEXT NOT NULL,
+    undone_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_clip_actions_moment ON clip_actions(moment_id);
+
+CREATE TABLE IF NOT EXISTS clip_exports (
+    id INTEGER PRIMARY KEY,
+    rendition_id INTEGER NOT NULL REFERENCES renditions(id) ON DELETE CASCADE,
+    start_ms INTEGER NOT NULL,
+    end_ms INTEGER NOT NULL,
+    path TEXT NOT NULL,             -- relative to ARCHIVE_MEDIA_DIR
+    bytes INTEGER,
+    created_at TEXT NOT NULL,
+    UNIQUE (rendition_id, start_ms, end_ms)
+);
 """
 
 
-def connect(path: Path | str | None = None) -> sqlite3.Connection:
+def connect(path: Path | str | None = None, timeout: float = 30) -> sqlite3.Connection:
     path = Path(path or config.DB_PATH)
     if str(path) != ":memory:":
         path.parent.mkdir(parents=True, exist_ok=True)
     # check_same_thread=False: FastAPI may close a request's connection on a different worker thread than
     # the one that opened it (sync dependency teardown), which sqlite3 otherwise refuses with a 500.
     # Each connection is still used by one request/job at a time.
-    conn = sqlite3.connect(path, timeout=30, check_same_thread=False)
+    # timeout: how long to wait for another writer (a batch passes longer: the daily pipeline can hold it a while)
+    conn = sqlite3.connect(path, timeout=timeout, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")  # lets the dashboard read while a run writes
@@ -598,6 +800,9 @@ _ADDED_COLUMNS = {
                           "links": "TEXT",  # JSON [{type: homepage|youtube|blog|instagram, url}] from MusicBrainz (M8)
                           "links_checked_at": "TEXT"},
     "stories": {"origin": "TEXT NOT NULL DEFAULT 'news'"},
+    "show_acts": {"role": "TEXT"},  # archive.py: headliner / opener / guest
+    "media": {"act_artist": "TEXT"},  # clips.py: your per-clip "which act is this?"
+    "clip_songs": {"relation": "TEXT"},  # a song by someone else: cover / feature / guest (songid.set_song)
     # M8: an artist's own channel (artist_id = whose), and where a source came from (config, or musicbrainz links)
     "news_sources": {"artist_id": "INTEGER", "origin": "TEXT NOT NULL DEFAULT 'config'"},
 }
