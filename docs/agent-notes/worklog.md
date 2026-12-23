@@ -507,4 +507,4 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 
 - Squash-merged `feature/concert-archive`, then cherry-picked the `feature/video-angles` commits, so the old commit
   with real names stays out of `main`. Resulting tree matched the tested branch; 552 tests and both builds passed.
-- The branches still exist on GitHub: the PC runs from the archive branch until it switches to `main`.
+- The user switched the PC to `main`; both branches were then deleted locally and on GitHub.
