@@ -165,6 +165,12 @@ def run(conn, folder: Path | str, say=print) -> dict:
         result["song_insights"] = song_insights.backfill(conn)
     except Exception as exc:  # noqa: BLE001 - extra; never fails the batch
         log.warning("song insights: %s", type(exc).__name__)
+    try:  # were any of these already posted? (compared with your TikTok backup, if you've imported one)
+        from . import post_videos
+        result["posted"] = post_videos.match(conn)
+        say(f"already posted: {json.dumps(result['posted'])}")
+    except Exception as exc:  # noqa: BLE001 - extra; never fails the batch
+        log.warning("matching posts: %s", exc)
     result["spent_total_usd"] = round(analysis.spent(conn), 4)
     result["budget_usd"] = config.ARCHIVE_ANALYSIS_BUDGET_USD
     result["prune"] = prune(conn, folder)

@@ -642,6 +642,7 @@ def picks(conn, day: date | None = None, view: str = "today") -> dict:
     ids = [r["moment_id"] for r in conn.execute("SELECT moment_id FROM clip_picks WHERE day=? AND batch=? ORDER BY rank",
                                                 (day.isoformat(), batch))]
     cards = [c for c in (_card(conn, i) for i in ids) if c]
+    _add_posted(conn, cards, guesses=False)
     clip_copy.lead_with_new_angle(cards)
     return {"day": day.isoformat(), "view": "today", "batch": batch, "cards": cards, "note": _note(conn, cards)}
 
@@ -686,17 +687,23 @@ def edits(conn, after: int | None = None, limit: int | None = None) -> dict:
     skipped = _active(conn, "skipped", since)
     left = [i for i in ids[start:] if i not in skipped]
     cards = [_whole_cut(c) for c in (_card(conn, i) for i in left[:limit]) if c]
-    from . import post_match  # (imports clips)
-    before = post_match.matches(conn)
-    uuids = {r["id"]: r["uuid"] for r in order}
-    for c in cards:
-        c["maybe_posted"] = before.get(uuids[c["moment_id"]], [])
+    _add_posted(conn, cards)
     clip_copy.lead_with_new_angle(cards)
     waiting = len(mine) - len(ready)
     note = f"{len(ready)} of your cuts" + (f". {waiting} more aren't on the PC yet: new batches bring them first."
                                           if waiting else ".")
     return {"day": _today().isoformat(), "view": "edits", "batch": None, "cards": cards, "more": len(left) > limit,
             "note": note if ready or waiting else "No edited or trimmed videos in your concert album yet."}
+
+
+def _add_posted(conn, cards: list[dict], guesses: bool = True) -> None:
+    """Which TikToks each card's video already was; guesses only where they're wanted."""
+    from . import post_match  # (imports clips)
+    before = post_match.matches(conn)
+    for c in cards:
+        r = conn.execute("SELECT r.uuid FROM moments m JOIN renditions r ON r.id = m.rendition_id WHERE m.id=?",
+                         (c["moment_id"],)).fetchone()
+        c["maybe_posted"] = [p for p in before.get(r["uuid"], []) if guesses or p["exact"]]
 
 
 def _whole_cut(card: dict) -> dict:

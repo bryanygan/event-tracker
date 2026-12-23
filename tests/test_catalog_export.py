@@ -35,7 +35,7 @@ def test_a_post_is_matched_by_artist_week_and_length_and_says_how_sure_it_is(con
     m = post_match.matches(conn)
     assert set(m) == {"cut-a", "cut-b"}
     assert m["cut-a"][0]["sure"] and m["cut-a"][0]["views"] == 900 and not m["cut-b"][0]["sure"]
-    assert post_match.matches(conn, shift=5) == {}                           # wrong lengths find nothing here
+    assert post_match.guess(conn, shift=5) == {}                             # wrong lengths find nothing here
 
 
 @pytest.mark.parametrize("title, posted_at, seconds", [

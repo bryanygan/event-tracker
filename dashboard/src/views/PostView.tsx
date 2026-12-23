@@ -513,11 +513,12 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
         </div>
         {initial.maybe_posted?.slice(0, 2).map((p) => (
           <details key={p.posted_at} className="small muted">
-            <summary>{p.sure ? 'Probably posted' : 'Might have been posted'}{' '}
+            <summary>{p.exact ? (p.start != null ? 'Part of this was posted' : 'Posted') : p.sure ? 'Probably posted' : 'Might have been posted'}{' '}
               {new Date(p.posted_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
               {p.views != null && ` · ${p.views.toLocaleString()} views`}</summary>
             “{p.caption}” {p.url && <a href={p.url} target="_blank" rel="noreferrer">See the TikTok ↗</a>}
-            <br />Guessed from the artist, date and length.
+            <br />{!p.exact ? 'Guessed from the artist, date and length.'
+              : p.start != null && p.end != null ? `You posted ${fmt(p.start * 1000)} to ${fmt(p.end * 1000)} of this recording.` : 'Matched by its sound and picture.'}
           </details>
         ))}
         {f.bill && f.bill.length > 0 && (!f.artist || who) && (

@@ -30,7 +30,9 @@ READ_ME = {
     "artist_guess": "Only when artist is null: whose song was recognised in the video. Likely, but check with me before posting.",
     "song": "confirmed: I checked it. suggested: song recognition's guess, so don't name it in a post until I confirm it.",
     "moments": "Good parts, in seconds from the start of the file named by moments_of (original or edited).",
-    "posted": "TikToks it probably or might have been, guessed from artist, date and length. No entry doesn't mean unposted.",
+    "posted": "TikToks made from it. yes: found by comparing the videos; from and to are the seconds of the recording that "
+              "were posted (null: all of it). probably and might: guessed from artist, date and length. No entry doesn't "
+              "mean unposted.",
     "rules": "Use only facts in this file. Never claim sold out, first time, best ever or a surprise guest unless it's here.",
 }
 COLUMNS = ("filename", "photos_id", "recorded_at", "seconds", "edited_seconds", "my_cut", "artist", "artist_guess",
@@ -87,7 +89,8 @@ def build(conn, only_edits: bool = False) -> dict:
             "song_facts": (song_insights.for_clip(conn, main["id"]) or None) if sure else None,
             "summary": about["summary"] if about else None,
             "moments": moments.get(k, []), "moments_of": main["version"] if main else None,
-            "posted": [{"how_sure": "probably" if p["sure"] else "might", "posted_at": p["posted_at"], "url": p["url"],
+            "posted": [{"how_sure": "yes" if p["exact"] else "probably" if p["sure"] else "might",
+                        "from": p.get("start"), "to": p.get("end"), "posted_at": p["posted_at"], "url": p["url"],
                         "caption": p["caption"], "views": p["views"]} for p in posted.get(m["uuid"], [])]})
     return {"read_me": READ_ME, "made_at": now_iso(), "videos": videos, "shows": {str(k): v for k, v in shows.items()}}
 

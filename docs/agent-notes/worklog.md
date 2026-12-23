@@ -534,3 +534,16 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   still gave 32: coincidence. Only cuts posted within 7 days of filming beat chance: 13 'probably' (1.7 by chance), 17
   'might' (5.8). Matching post thumbnails to frames would be better, but it means contacting TikTok: ask first.
 - 1,843 of 2,066 videos have no confirmed artist (nights with several acts and no split).
+
+## 2026-12-23 — Posts found in the videos themselves
+
+- The user's TikTok backup (.zip: 164 videos and a CSV) made matching by content possible. `post_videos.py` lines up sound
+  landmarks (numpy, new in requirements), then checks the picture at that point. 44 posts found among 978 recordings, 28
+  of them in a cut the user made. Many are throwbacks posted up to 3 years later, which the 7-day guess can't see.
+- Sound alone isn't enough: another angle of the same song, or the same backing track on another night, scored up to 156.
+  The picture tells them apart (0.24 at most, true ones 0.50 or more).
+- Picture-only search (2 frames a second, 78 unfound posts, recordings from the week before each) found just 2 more, so it
+  isn't in the code. Those 2 were checked by eye and go into `post_videos` with sound = 0; `match --again` keeps them.
+- It grades the guesses too: of 10 'probably' that could be checked, 8 held up; 8 of 8 'might' did. A guess is now dropped
+  when the post is found in another video.
+- `clip_batch` runs the matching after each batch, comparing only new files. Cards say Posted / Part of this was posted.

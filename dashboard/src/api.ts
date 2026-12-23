@@ -503,8 +503,10 @@ export type ClipCard = {
   state: 'saved' | 'skipped' | 'posted' | null
   saved: { start_ms: number; end_ms: number; overlay: string | null; description: string | null } | null
   overlays: ClipLine[]; descriptions: string[]; hashtags: string[]
-  // My edits only: TikToks this probably was (sure) or might have been. Guessed from artist, date and length
-  maybe_posted?: { url: string | null; posted_at: string; caption: string; views: number | null; sure: boolean }[]
+  // TikToks this was. exact: found in the video itself (start/end: the part posted, null = all). Otherwise a guess from
+  // artist, date and length (My edits only): sure = probably, else might
+  maybe_posted?: { url: string | null; posted_at: string; caption: string; views: number | null; sure: boolean
+                   exact: boolean; start?: number | null; end?: number | null }[]
 }
 export type Research = {
   reading: { title: string; url: string; excerpt: string | null; seen_at: string; focus: string; outlet: string; match: string | null }[]

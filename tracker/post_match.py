@@ -1,12 +1,14 @@
-"""Which of your own cuts each TikTok post probably was. A TikTok export has no link back to Photos, so this is a guess,
-and is always worded as one: the caption names an artist in the video, you posted it within a week of filming them,
-and the lengths agree.
+"""Which TikTok posts each video was. Found for certain in the videos themselves when the post's video is in your TikTok
+backup (post_videos.py). For the rest there's a guess for your own cuts, always worded as one: the caption names an
+artist in the video, you posted it within a week of filming them, and the lengths agree.
 
 How good the guess is was measured on 2026-12-23 by matching again with wrong lengths (shift), which only finds
 coincidences. The one video that fits: 13 posts, ~87% right ("probably"). The one cut among other recordings that fit:
-17 more, about two in three right ("might"). Matching raw recordings or older shows was mostly coincidence, so it isn't done.
+17 more, about two in three right ("might"). Checked against the videos themselves the same day: of the 10 "probably"
+guesses whose recording was found, 5 were that very cut, 3 fit its original's posted stretch to the second, 2 were wrong;
+all 8 "might" ones were right. Matching raw recordings or older shows was mostly coincidence, so it isn't done.
 
-Used by the clip cards (clips.py) and the catalog for other tools (catalog.py). Reads only; nothing is stored.
+Used by the clip cards (clips.py) and the catalog for other tools (catalog_export.py). Reads only; nothing is stored.
 """
 from __future__ import annotations
 
@@ -14,10 +16,12 @@ import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 
+from . import post_videos
 from .listening import artist_key
 
 LONGER_BY = 1.0      # TikTok rounds lengths down: a 15.7 s video says 15
 WITHIN_DAYS = 7      # of filming
+WHOLE = 0.9          # a post using this much of a recording used all of it
 OTHER_TOPICS = {"vinyl", "vinylrecords", "vinylcollection", "recordcollection", "unboxing", "cd"}  # not footage
 
 
@@ -55,11 +59,48 @@ def _named(title: str) -> tuple[set[str], str]:
             f" {' '.join(filter(None, (artist_key(w) for w in title.split())))} ")
 
 
-def matches(conn, shift: float = 0.0) -> dict[str, list[dict]]:
-    """uuid -> the posts it probably was, newest first: {url, posted_at, caption, views, sure}.
+def matches(conn) -> dict[str, list[dict]]:
+    """uuid -> the posts it was, certain ones first, then newest: {url, posted_at, caption, views, sure, exact}. An exact
+    one also has start and end, the seconds of the recording that were posted (None: all of it)."""
+    exact = post_videos.found(conn)
+    posts = {p["id"]: p for p in conn.execute("SELECT id, url, title, posted_at FROM posts")}
+    views = _views(conn)
+    out: dict[str, dict] = defaultdict(dict)
+    for post, recordings in exact.items():
+        for r in recordings:
+            if r["uuid"] in out and post in out[r["uuid"]] and r["version"] != "edited":
+                continue  # an edit speaks for the video, not the original it was made from
+            whole = r["end"] - r["start"] >= WHOLE * r["seconds"]
+            out[r["uuid"]][post] = {**_post(posts[post], views), "sure": True, "exact": True,
+                                    "start": None if whole else round(r["start"], 1),
+                                    "end": None if whole else round(r["end"], 1)}
+    original = {r["uuid"]: r["duplicate_of"] for r in conn.execute("SELECT uuid, duplicate_of FROM media")}
+    here = {r["uuid"] for r in conn.execute("SELECT uuid FROM renditions")}
+    for uuid, guesses in guess(conn).items():
+        for g in guesses:
+            post = g.pop("post_id")
+            # the post's recording is known: a cut of it may still be the file you posted, if that cut isn't on the PC to
+            # compare and the post wasn't found in another cut
+            if post in exact and (uuid in here or {r["uuid"] for r in exact[post]} != {original[uuid]}):
+                continue
+            out[uuid].setdefault(post, {**g, "exact": False})
+    newest = {u: sorted(p.values(), key=lambda x: x["posted_at"], reverse=True) for u, p in out.items() if p}
+    return {u: sorted(p, key=lambda x: not x["exact"]) for u, p in newest.items()}
+
+
+def _views(conn) -> dict:
+    return {r["post_id"]: r["v"] for r in conn.execute("SELECT post_id, MAX(views) v FROM post_metrics GROUP BY post_id")}
+
+
+def _post(p, views: dict) -> dict:
+    return {"url": p["url"], "posted_at": p["posted_at"], "caption": p["title"], "views": views.get(p["id"])}
+
+
+def guess(conn, shift: float = 0.0) -> dict[str, list[dict]]:
+    """uuid -> the posts it probably was, newest first: {post_id, url, posted_at, caption, views, sure}.
     shift: seconds added to every post's length, to measure how often a wrong length matches anyway."""
     videos = _videos(conn)
-    views = {r["post_id"]: r["v"] for r in conn.execute("SELECT post_id, MAX(views) v FROM post_metrics GROUP BY post_id")}
+    views = _views(conn)
     out = defaultdict(list)
     for p in conn.execute("""SELECT id, url, title, posted_at, length_seconds FROM posts
                              WHERE length_seconds IS NOT NULL ORDER BY posted_at DESC, id DESC"""):
@@ -73,6 +114,5 @@ def matches(conn, shift: float = 0.0) -> dict[str, list[dict]]:
                 and any(k in tags or (len(k) >= 5 and f" {k} " in words) for k in v["keys"])]
         cuts = [v for v in fits if v["cut"]]
         if len(cuts) == 1:
-            out[cuts[0]["uuid"]].append({"url": p["url"], "posted_at": p["posted_at"], "caption": p["title"],
-                                         "views": views.get(p["id"]), "sure": len(fits) == 1})
+            out[cuts[0]["uuid"]].append({"post_id": p["id"], **_post(p, views), "sure": len(fits) == 1})
     return dict(out)

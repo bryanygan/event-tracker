@@ -757,6 +757,20 @@ CREATE TABLE IF NOT EXISTS clip_exports (
     created_at TEXT NOT NULL,
     UNIQUE (rendition_id, start_ms, end_ms)
 );
+
+-- Which recording a post was made from, found by comparing the videos themselves (post_videos.py). The post's
+-- from_ms..to_ms is the recording's from_ms + offset_ms..to_ms + offset_ms. Ignored once the file's fingerprint changes.
+CREATE TABLE IF NOT EXISTS post_videos (
+    post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    rendition_id INTEGER NOT NULL REFERENCES renditions(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL,
+    offset_ms INTEGER NOT NULL,     -- where in the recording the post starts (below 0: it starts with something else)
+    from_ms INTEGER NOT NULL, to_ms INTEGER NOT NULL,
+    sound INTEGER NOT NULL,         -- sound landmarks in line; 0 = found by eye, in a post with other music
+    picture REAL NOT NULL,          -- how alike the pictures are, -1 to 1
+    found_at TEXT NOT NULL,
+    PRIMARY KEY (post_id, rendition_id)
+);
 """
 
 

@@ -120,13 +120,21 @@ iCloud (full quality, no copies made), run this in Terminal on the Mac, and agai
 ~/osxphotos-venv/bin/python scripts/mac/edits_album.py
 ```
 
-A cut may also say **Probably posted** or **Might have been posted**, with the date, views and old caption. That's a
-guess from the artist, the date and the length, since a TikTok export doesn't say which video a post came from.
+A card says **Posted**, or **Part of this was posted** with the seconds used, when one of your TikToks was found in that
+video by its sound and picture, along with the date, views and old caption. That needs your TikTok backup (the .zip with
+the videos and a CSV). Copy it to the PC and run this once per backup; new batches are compared automatically after that:
+
+```powershell
+.venv\Scripts\python -m tracker.post_videos import data\<backup>.zip
+```
+
+Posts that are silent, have music laid over them, or whose video isn't on the PC yet can't be found this way. For those a
+cut may say **Probably posted** or **Might have been posted**: a guess from the artist, the date and the length.
 
 ### Hand your videos to another tool
 
 `python -m tracker.catalog_export` on the PC writes `data/archive/concert_videos.json` and `.csv`: every concert video
-with its show, lineup, setlist, artist, song, good moments and likely posts. Add `--edits` for only your own cuts. The
+with its show, lineup, setlist, artist, song, good moments and the TikToks made from it. Add `--edits` for only your own cuts. The
 JSON explains its own fields and marks guesses as guesses. It lists your concerts, so it stays out of Git.
 
 ### Learn from posted videos
