@@ -564,3 +564,9 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 - Looked at with three real artists of different sizes and in the browser at desktop and phone width: lookups took 4-77 s.
 - Found on the way: Last.fm answers "Pro Required" to every method now, so discovery.py's related artists and tags get
   nothing. Fixed the same day, below.
+
+## 2026-12-23 — Discover moved from Last.fm to Deezer
+
+- `feature/deezer-discovery` (stacked on `feature/setlist-predictor`): related artists, genres and links from Deezer, no key.
+  `fetchers/lastfm.py` removed. Real run on a copy of the database: 150 candidates in 33 s, 108 new.
+- After deploying, run `discovery.refresh(conn, force=True)` once: the last (empty) refresh was 2026-12-19.
