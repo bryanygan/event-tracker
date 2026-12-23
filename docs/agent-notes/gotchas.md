@@ -340,7 +340,9 @@
 - WinError 1392 'file or directory is corrupted' = NTFS damage: Repair-Volume -Scan, then 'echo Y| chkdsk C: /spotfix'
   + restart (Repair-Volume -SpotFix can't schedule it for C:). API/pipeline tasks only run with Admin logged in.
 
-- Last.fm (checked 2026-12-23): every method answers 403 "Pro Required", not just top tracks. discovery.py gets nothing from it.
+- Last.fm (checked 2026-12-23): every method answers 403 "Pro Required", not just top tracks.
+  It read as "no similar artists", so Discover went stale from 2026-12-01 without an error. A source that answers
+  nothing for everyone has closed: raise, don't store it.
 - ListenBrainz `popularity/top-recordings-for-artist` needs a login (401). POST `/1/popularity/recording` doesn't, and gives
   plays and listeners per recording. Send 200 ids at a time: 500 sometimes times out.
 - MusicBrainz answers about half of requests with 503 when busy. Save pages as they arrive, wait and retry, and say so

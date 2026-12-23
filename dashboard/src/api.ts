@@ -415,7 +415,7 @@ export type MomentumSignal = {
 export type Momentum = { ready: boolean; signals: MomentumSignal[]; growing: number; two_signals: boolean; value: number | null; summary: string }
 export type Candidate = {
   id: number; name: string; status: 'new' | 'accepted' | 'dismissed'; score: number; why: string[]; tags: string[]
-  lastfm_url: string | null; similar_to: string[]; metrics: Record<string, number>; momentum: Momentum | null
+  url: string | null; similar_to: string[]; metrics: Record<string, number>; momentum: Momentum | null
   first_seen: string; breakout: boolean
 }
 export type DiscoverList = {

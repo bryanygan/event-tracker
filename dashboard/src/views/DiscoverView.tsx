@@ -41,13 +41,13 @@ export default function DiscoverView({ refreshKey, onQueued }: { refreshKey: num
   return (
     <>
       <p className="muted small">
-        <span className="pill">experimental</span> Artists you don't follow yet: Last.fm's similar artists for your
-        most-played, the top artists in your niche tags, and guests on your artists' releases. Rebuilt weekly
+        <span className="pill">experimental</span> Artists you don't follow yet: Deezer's related artists for your
+        most-played, and guests on your artists' releases. Rebuilt weekly
         {data?.refreshed_at ? ` (last ${fmtWhen(data.refreshed_at)})` : ''}. Momentum is growth against each artist's own
         numbers, from daily snapshots: it needs {data?.rules.min_observations ?? 3}+ snapshots over {data?.rules.min_days ?? 7}+
         days, and an artist is only marked as breaking out when two signals agree.
       </p>
-      {data && !data.enabled && <div className="banner">LAST_FM_API_KEY isn't set in .env, so discovery is paused.</div>}
+      {data && !data.enabled && <div className="banner">Discovery is turned off (DISCOVERY_ENABLED in tracker/config.py).</div>}
       {error && <div className="banner error">{error}</div>}
       {notice && <div className="draft-done" role="status">✓ {notice}</div>}
       <div className="toolbar">
@@ -79,11 +79,9 @@ export default function DiscoverView({ refreshKey, onQueued }: { refreshKey: num
                 {c.breakout && <span className="pill band strong" title="two signals growing against their own baseline">Breakout watch · experimental</span>}
                 {c.tags.slice(0, 4).map((t) => <span key={t} className="pill">{t}</span>)}
               </div>
-              <strong>{c.lastfm_url ? <a href={c.lastfm_url} target="_blank" rel="noreferrer">{c.name}</a> : c.name}</strong>
+              <strong>{c.url ? <a href={c.url} target="_blank" rel="noreferrer">{c.name}</a> : c.name}</strong>
               <div className="muted small">
-                {[fmtNum(c.metrics.deezer_fans) && `${fmtNum(c.metrics.deezer_fans)} Deezer fans`,
-                  fmtNum(c.metrics.lastfm_listeners) && `${fmtNum(c.metrics.lastfm_listeners)} Last.fm listeners`]
-                  .filter(Boolean).join(' · ') || 'No audience numbers yet'}
+                {fmtNum(c.metrics.deezer_fans) ? `${fmtNum(c.metrics.deezer_fans)} Deezer fans` : 'No audience numbers yet'}
               </div>
             </div>
             <span className="muted small nowrap" style={{ marginLeft: 'auto' }}>found {fmtWhen(c.first_seen)}</span>

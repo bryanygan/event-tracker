@@ -460,14 +460,14 @@ CREATE TABLE IF NOT EXISTS releases (
 );
 CREATE INDEX IF NOT EXISTS idx_releases_artist ON releases(artist_id, release_date);
 
--- Artists you don't follow yet (tracker/discovery.py, roadmap M7): Last.fm similar artists and niche tags, and guests
+-- Artists you don't follow yet (tracker/discovery.py, roadmap M7): Deezer's related artists, and guests
 -- on your artists' releases. Each keeps its evidence; accepting one adds it to the watchlist, dismissing hides it.
 CREATE TABLE IF NOT EXISTS artist_candidates (
     id INTEGER PRIMARY KEY,
     key TEXT UNIQUE NOT NULL,       -- listening.artist_key(name)
     name TEXT NOT NULL,
     evidence TEXT NOT NULL DEFAULT '[]',  -- JSON [{kind: similar|tag|feature, of, detail, weight}], from the last refresh
-    tags TEXT NOT NULL DEFAULT '[]',      -- Last.fm's top tags for them
+    tags TEXT NOT NULL DEFAULT '[]',      -- their genre (Last.fm's tags on older rows)
     mbid TEXT,
     deezer_id INTEGER,
     lastfm_url TEXT,
@@ -488,7 +488,7 @@ CREATE TABLE IF NOT EXISTS artist_metrics (
     PRIMARY KEY (artist_key, provider, metric, observed_on)
 );
 
--- Cached third-party lookups (Last.fm similar artists and tag lists, a week; see discovery.py)
+-- Cached third-party lookups (Deezer related artists, a week; see discovery.py)
 CREATE TABLE IF NOT EXISTS api_cache (
     key TEXT PRIMARY KEY,
     body TEXT NOT NULL,

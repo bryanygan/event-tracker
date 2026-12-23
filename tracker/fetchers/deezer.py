@@ -31,6 +31,7 @@ ALBUMS_URL = "https://api.deezer.com/artist/{}/albums"
 ARTIST_URL = "https://api.deezer.com/artist/{}"
 GENRES_URL = "https://api.deezer.com/genre"
 TRACKS_URL = "https://api.deezer.com/search/track"
+RELATED_URL = "https://api.deezer.com/artist/{}/related"
 TOP_URL = "https://api.deezer.com/artist/{}/top"
 REFRESH_DAYS = 14
 MAX_LOOKUPS_PER_RUN = 600  # covers every headliner on a first fill (~1.5 min)
@@ -96,6 +97,11 @@ class DeezerClient:
     def top_tracks(self, artist_id: int, limit: int = 25) -> list[dict]:
         body = self._get(TOP_URL.format(artist_id), {"limit": limit}, artist_id)
         return [_track(t) for t in (body or {}).get("data", []) if t.get("title")]
+
+    def related(self, artist_id: int, limit: int = 20) -> list[dict]:
+        """Similar artists, closest first (tracker/discovery.py): [{name, id, fans}]."""
+        body = self._get(RELATED_URL.format(artist_id), {"limit": limit}, artist_id)
+        return [{"name": a["name"], "id": a["id"], "fans": a.get("nb_fan")} for a in (body or {}).get("data", []) if a.get("name")]
 
     def fans(self, artist_id: int) -> int | None:
         """The artist's current fan count (momentum snapshots, tracker/discovery.py)."""

@@ -28,6 +28,7 @@ The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 | Searchable ideas and eight video formats with script previews | Live on `main` |
 | Hook analytics, footage matches, research and recurring series | Live on `main`. New feeds populate at the next news check |
 | Setlist predictor on concert cards | Built on `feature/setlist-predictor`, not merged yet |
+| Discover's related artists from Deezer (Last.fm now charges) | Built on `feature/deezer-discovery`, not merged yet |
 | Post from Archive (concert footage) | Live on `main` |
 | Footage imported | ~1,080 videos from confirmed nights; about 900 more (82 GB) queued in batches of 100 |
 | Song facts on clips | Live: release year / age, album, Grammys, biggest vs underrated, opened / closed the show, tour stats |
@@ -215,7 +216,7 @@ plain rules decide what's worth a video, and the model only turns a small JSON o
 |---|---|---|
 | [Ticketmaster Discovery API](https://developer.ticketmaster.com/) | Concerts within 30 mi of City Hall, team home games, comedy, presale windows, genres | Free key |
 | Venue websites | Shows at rooms that sell through Tixr, DICE or Etix (8 venues) | Public pages; robots.txt checked; one request per venue per run |
-| [Deezer](https://developers.deezer.com/api) | Artist popularity, genres, new releases, an artist's top tracks | Public, no key |
+| [Deezer](https://developers.deezer.com/api) | Artist popularity, genres, new releases, an artist's top tracks, related artists (Music news → Discover) | Public, no key |
 | [setlist.fm](https://api.setlist.fm/docs/1.0/index.html) | Last Philly show, setlists of a night, a tour's setlists, setlist predictions | Free key, non-commercial use, credited in captions |
 | News feeds, [YouTube Data API](https://developers.google.com/youtube/v3), iTunes | Music news and new releases | RSS; free key; public |
 | [Discogs](https://www.discogs.com/developers) | Vinyl ideas | Personal token |
@@ -333,7 +334,7 @@ cd ..
 | `GEMINI_API_KEY`, `ARCHIVE_ANALYSIS_BUDGET_USD` | Post from Archive moments and clip lines, with an all-time spend cap |
 | `ACRCLOUD_HOST` / `_ACCESS_KEY` / `_ACCESS_SECRET` | Song ID after Shazam (more accounts: `ACR_HOST1`…) |
 | `ARCHIVE_MEDIA_DIR`, `ARCHIVE_EXPORT_CACHE_GB` | Where footage lives; how much cut-clip cache to keep (default 3 GB) |
-| `YOUTUBE_API_KEY`, `LAST_FM_API_KEY`, `DISCOGS_TOKEN`, `META_ACCESS_TOKEN`, `PERPLEXITY_API_KEY` | Music news, related artists, Vinyl, Instagram posters, web context |
+| `YOUTUBE_API_KEY`, `DISCOGS_TOKEN`, `META_ACCESS_TOKEN`, `PERPLEXITY_API_KEY` | Music news, Vinyl, Instagram posters, web context |
 | `REMOTE_HOST`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `REMOTE_EMAILS` | Phone access through a Cloudflare Tunnel |
 | `LISTENING_DB` | Path to a play-history SQLite file for the taste boost |
 
@@ -400,7 +401,7 @@ tracker/
   db.py                  SQLite schema + additive migrations
   run.py                 the pipeline (what the scheduler runs)
   fetchers/              Ticketmaster, venue calendars, Deezer, setlist.fm, MusicBrainz, Wikidata, Discogs,
-                         YouTube, iTunes, Last.fm, ListenBrainz, news feeds, experiences
+                         YouTube, iTunes, ListenBrainz, news feeds, experiences
   store.py, scoring.py   upserts + change log; notability and taste
   detectors.py           rules that turn data into ideas
   opportunities.py, angles.py, video_plans.py         the queue, hook angles and script previews

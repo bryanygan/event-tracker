@@ -563,4 +563,4 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   backtest are in decisions.md. API: GET/POST `/api/alerts/{id}/setlist`, POST `.../setlist/draft`.
 - Looked at with three real artists of different sizes and in the browser at desktop and phone width: lookups took 4-77 s.
 - Found on the way: Last.fm answers "Pro Required" to every method now, so discovery.py's related artists and tags get
-  nothing. Not fixed: needs the user to pay or a replacement source.
+  nothing. Fixed the same day, below.

@@ -11,38 +11,28 @@ from tests.test_stories import T0, art, build
 NOW = datetime(2026, 10, 23, 16, 0, tzinfo=timezone.utc)
 
 
-class FakeLastfm:
-    def __init__(self, listeners=None):
-        self.calls = []
-        self.listeners = listeners or {}
-
-    def similar(self, artist, limit=20):
-        self.calls.append(("similar", artist))
-        return {"Nova Vale": [{"name": "Echo Bay", "match": 0.9, "mbid": "mb-echo", "url": "https://last.fm/echo"},
-                              {"name": "Kilo Moon", "match": 0.8, "mbid": None, "url": None},  # already followed
-                              {"name": "Glass Hours", "match": 0.4, "mbid": None, "url": None}],
-                "Kilo Moon": [{"name": "Echo Bay", "match": 0.7, "mbid": "mb-echo", "url": None}]}.get(artist, [])
-
-    def tag_top(self, tag, limit=50):
-        self.calls.append(("tag", tag))
-        return [{"name": "Static Bloom", "mbid": None, "url": None, "rank": 3}] if tag == "hyperpop" else []
-
-    def info(self, artist):
-        self.calls.append(("info", artist))
-        n = self.listeners.get(artist)
-        return {"name": artist, "mbid": None, "url": None, "listeners": n, "playcount": None, "tags": ["hyperpop"]} if n else None
-
-
 class FakeDeezer:
+    """Ids: Nova Vale 1, Kilo Moon 2."""
+    related_to = {1: ["Echo Bay", "Kilo Moon", "Glass Hours"], 2: ["Echo Bay"]}  # Kilo Moon is already followed
+    ids = {"Echo Bay": 77, "Glass Hours": 78}
+
     def __init__(self):
-        self.calls = 0
+        self.calls = []
+
+    def related(self, artist_id, limit=20):
+        self.calls.append(("related", artist_id))
+        return [{"name": n, "id": self.ids.get(n, 2), "fans": 5000} for n in self.related_to.get(artist_id, [])]
 
     def find_artist(self, name):
-        self.calls += 1
-        return {"id": 77, "nb_fan": 5000} if name == "Echo Bay" else None
+        self.calls.append(("find", name))
+        return {"id": self.ids[name], "nb_fan": 5000} if name in self.ids else None
+
+    def artist_genre(self, artist_id):
+        self.calls.append(("genre", artist_id))
+        return "Hip-Hop/Rap" if artist_id == 77 else None
 
     def fans(self, artist_id):
-        self.calls += 1
+        self.calls.append(("fans", artist_id))
         return 5000
 
 
@@ -52,11 +42,11 @@ class FakeLB:
 
 
 @pytest.fixture
-def conn(monkeypatch):
-    monkeypatch.setattr(config, "DISCOVERY_TAGS", ["hyperpop", "plugg"])
+def conn():
     c = db.connect(":memory:")
     for name in ("Nova Vale", "Kilo Moon"):
         watchlist.add(c, name, "core")
+    c.execute("UPDATE artist_identities SET deezer_id = CASE name WHEN 'Nova Vale' THEN 1 ELSE 2 END")
     yield c
     c.close()
 
@@ -79,29 +69,28 @@ def test_candidates_come_with_evidence_and_skip_artists_you_follow(conn):
     catalog.store(conn, conn.execute("SELECT id FROM artist_identities WHERE name='Kilo Moon'").fetchone()[0], "deezer",
                   [{"provider_id": "1", "title": "Static (feat. Iron Lark)", "record_type": "single",
                     "release_date": "2026-10-16", "url": None}], date(2026, 10, 23))
-    fm = FakeLastfm()
-    assert discovery.refresh(conn, fm, NOW) == {"refreshed": True, "candidates": 4, "new": 4}
+    dz = FakeDeezer()
+    assert discovery.refresh(conn, dz, NOW) == {"refreshed": True, "candidates": 3, "new": 3}
     listing = discovery.listing(conn)["candidates"]
     names = [c["name"] for c in listing]
     assert names[0] == "Echo Bay" and "Kilo Moon" not in names  # similar to two of yours: the best evidence
-    assert set(names) == {"Echo Bay", "Iron Lark", "Glass Hours", "Static Bloom"}
+    assert set(names) == {"Echo Bay", "Iron Lark", "Glass Hours"}
     echo = listing[0]
-    assert echo["why"] == ["Similar to Kilo Moon, Nova Vale on Last.fm"] and echo["similar_to"] == ["Kilo Moon", "Nova Vale"]
+    assert echo["why"] == ["Similar to Kilo Moon, Nova Vale on Deezer"] and echo["similar_to"] == ["Kilo Moon", "Nova Vale"]
     iron = next(c for c in listing if c["name"] == "Iron Lark")
     assert iron["why"] == ["Featured on Kilo Moon's “Static”"]
-    assert next(c for c in listing if c["name"] == "Static Bloom")["why"] == ["One of Last.fm's top hyperpop artists"]
     # Weekly: a second refresh is skipped; a forced one is served from the week-long cache
-    assert discovery.refresh(conn, fm, NOW + timedelta(days=1)) == {"refreshed": False}
-    before = len(fm.calls)
-    discovery.refresh(conn, fm, NOW + timedelta(days=1), force=True)
-    assert len(fm.calls) == before
+    assert discovery.refresh(conn, dz, NOW + timedelta(days=1)) == {"refreshed": False}
+    before = len(dz.calls)
+    discovery.refresh(conn, dz, NOW + timedelta(days=1), force=True)
+    assert len(dz.calls) == before
 
     # Your calls stick, and accepting adds them to the watchlist (their news starts matching)
     assert discovery.decide(conn, echo["id"], "watch", NOW)["status"] == "accepted"
-    row = conn.execute("SELECT tier, origin, mbid FROM artist_identities WHERE name='Echo Bay'").fetchone()
-    assert tuple(row) == ("watch", "related", "mb-echo")
+    row = conn.execute("SELECT tier, origin, deezer_id FROM artist_identities WHERE name='Echo Bay'").fetchone()
+    assert tuple(row) == ("watch", "related", 77)
     discovery.decide(conn, iron["id"], "dismiss", NOW)
-    assert {c["name"] for c in discovery.listing(conn)["candidates"]} == {"Glass Hours", "Static Bloom"}
+    assert {c["name"] for c in discovery.listing(conn)["candidates"]} == {"Glass Hours"}
     assert [c["name"] for c in discovery.listing(conn, "dismissed")["candidates"]] == ["Iron Lark"]
     with pytest.raises(discovery.DiscoveryError):
         discovery.decide(conn, iron["id"], "love")
@@ -124,21 +113,42 @@ def test_momentum_needs_samples_a_base_and_two_signals(conn, monkeypatch):
 
 
 def test_snapshots_once_a_day_in_slices(conn):
-    discovery.refresh(conn, FakeLastfm(), NOW)
-    fm, dz = FakeLastfm(listeners={"Nova Vale": 40000, "Echo Bay": 9000}), FakeDeezer()
-    assert discovery.snapshot_due(conn, NOW, limit=3, clients=(fm, dz, FakeLB())) == 3
-    assert discovery.snapshot_due(conn, NOW, limit=10, clients=(fm, dz, FakeLB())) == 2  # 2 followed + 3 candidates
-    assert discovery.snapshot_due(conn, NOW, limit=10, clients=(fm, dz, FakeLB())) == 0  # done for today
+    discovery.refresh(conn, FakeDeezer(), NOW)
+    dz = FakeDeezer()
+    assert discovery.snapshot_due(conn, NOW, limit=3, clients=(dz, FakeLB())) == 3
+    assert discovery.snapshot_due(conn, NOW, limit=10, clients=(dz, FakeLB())) == 1  # 2 followed + 2 candidates
+    assert discovery.snapshot_due(conn, NOW, limit=10, clients=(dz, FakeLB())) == 0  # done for today
     got = {(r["artist_key"], r["provider"]): r["value"] for r in conn.execute("SELECT * FROM artist_metrics")}
-    assert got[("novavale", "lastfm")] == 40000 and got[("echobay", "deezer")] == 5000
+    assert got[("novavale", "deezer")] == 5000 and got[("echobay", "deezer")] == 5000
     echo = conn.execute("SELECT deezer_id, tags FROM artist_candidates WHERE name='Echo Bay'").fetchone()
-    assert echo["deezer_id"] == 77 and json.loads(echo["tags"]) == ["hyperpop"]
-    assert discovery.snapshot_due(conn, NOW + timedelta(days=1), limit=10, clients=(fm, dz, FakeLB())) == 5
+    assert echo["deezer_id"] == 77 and json.loads(echo["tags"]) == ["Hip-Hop/Rap"]
+    assert discovery.snapshot_due(conn, NOW + timedelta(days=1), limit=10, clients=(dz, FakeLB())) == 4
+    assert sum(c[0] == "genre" for c in dz.calls) == 2  # looked up once per candidate, not daily
+
+
+def test_a_source_that_goes_quiet_doesnt_replace_the_list(conn):
+    """Last.fm's shutdown looked like "no similar artists" and emptied the list for weeks."""
+    discovery.refresh(conn, FakeDeezer(), NOW)
+    for i in range(5):
+        watchlist.add(conn, f"Quiet Act {i}", "core")
+        conn.execute("UPDATE artist_identities SET deezer_id=? WHERE name=?", (100 + i, f"Quiet Act {i}"))
+    closed = FakeDeezer()
+    closed.related_to = {}
+    later = NOW + timedelta(days=8)
+    with pytest.raises(ValueError):
+        discovery.refresh(conn, closed, later)
+    assert {c["name"] for c in discovery.listing(conn)["candidates"]} == {"Echo Bay", "Glass Hours"}
+    assert discovery._marker(conn, "discovery:refreshed") == NOW  # so it tries again
+
+
+def test_older_evidence_keeps_its_source():
+    old = [{"kind": "similar", "of": "Nova Vale", "weight": 0.5}, {"kind": "tag", "of": "hyperpop", "detail": 3, "weight": 0.3}]
+    assert discovery.why_lines(old) == ["Similar to Nova Vale on Last.fm", "One of Last.fm's top hyperpop artists"]
 
 
 def test_mentions_count_distinct_outlets_for_watchlist_and_candidates(conn, monkeypatch):
     monkeypatch.setattr(discovery, "_now", lambda: T0 + timedelta(days=1))
-    discovery.refresh(conn, FakeLastfm(), T0)
+    discovery.refresh(conn, FakeDeezer(), T0)
     art(conn, "Echo Bay Shares New Single Night Drive", source="feed-a")
     art(conn, "Echo Bay Announces Debut Album", source="feed-b", hours=1)
     art(conn, "Nova Vale Announces New Album Glass Hours", source="feed-a", hours=2)
@@ -162,7 +172,7 @@ def test_a_story_gets_its_artists_momentum(conn, monkeypatch):
 
 
 def test_an_artists_to_watch_idea_drafts_from_the_evidence(conn, monkeypatch):
-    discovery.refresh(conn, FakeLastfm(), NOW)
+    discovery.refresh(conn, FakeDeezer(), NOW)
     ids = [c["id"] for c in discovery.listing(conn)["candidates"]][:3]
     with pytest.raises(discovery.DiscoveryError):
         discovery.make_idea(conn, ids[:1])
@@ -170,11 +180,11 @@ def test_an_artists_to_watch_idea_drafts_from_the_evidence(conn, monkeypatch):
     assert discovery.make_idea(conn, list(reversed(ids)), NOW) == alert_id  # same artists, same idea
     facts = json.loads(conn.execute("SELECT facts FROM alerts WHERE id=?", (alert_id,)).fetchone()["facts"])
     assert facts["format"] == "emerging_artists" and facts["artists_to_watch"][0] == {
-        "artist": "Echo Bay", "why": "Similar to Kilo Moon, Nova Vale on Last.fm"}
+        "artist": "Echo Bay", "why": "Similar to Kilo Moon, Nova Vale on Deezer"}
     assert set(facts["because"]) == {"Nova Vale", "Kilo Moon"} and facts["momentum"]["two_signals"] is False
     d = conn.execute("SELECT * FROM drafts WHERE id=?", (drafts.draft_alert(conn, alert_id, angle="news"),)).fetchone()
     assert d["model"] == "template" and json.loads(d["warnings"]) == []
-    assert "Echo Bay. Similar to Kilo Moon, Nova Vale on Last.fm." in d["script"]
+    assert "Echo Bay. Similar to Kilo Moon, Nova Vale on Deezer." in d["script"]
     # Nothing is "blowing up" without two signals
     assert any("blowing up" in w for w in llm.check_facts({"hook": "These artists are blowing up", "script": "", "caption": ""}, facts))
 
@@ -182,10 +192,10 @@ def test_an_artists_to_watch_idea_drafts_from_the_evidence(conn, monkeypatch):
 def test_discover_api(tmp_path, monkeypatch):
     path = tmp_path / "api.db"
     monkeypatch.setattr(api, "conn", lambda: db.connect(path))
-    monkeypatch.setattr(config, "DISCOVERY_TAGS", ["hyperpop"])
     c = db.connect(path)
     watchlist.add(c, "Nova Vale", "core")
-    discovery.refresh(c, FakeLastfm(), NOW)
+    c.execute("UPDATE artist_identities SET deezer_id=1")
+    discovery.refresh(c, FakeDeezer(), NOW)
     c.close()
     client = TestClient(api.app)
     got = client.get("/api/discover").json()
