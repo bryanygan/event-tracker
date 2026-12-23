@@ -443,3 +443,31 @@ def test_import_runs_shazam_then_acrcloud_only_on_its_misses(conn, monkeypatch):
     out = songid.identify_new(conn, [1, 2, 3])
     assert [c for c in calls if c[0] == "shazamio"] == [("shazamio", 1), ("shazamio", 2), ("shazamio", 3)]
     assert out["shazam"] == {"suggested": 1, "none": 2} and out["acrcloud"]["suggested"] == 2
+
+
+def test_gemini_times_are_minutes_and_seconds_and_anything_else_is_refused(tmp_path, monkeypatch):
+    """Asked for milliseconds, the model sometimes wrote 1:17 as 117000: past the end, or silently the wrong part."""
+    from tracker import gemini
+    assert [gemini._ms(t) for t in ("0:48.5", "1:17", "01:17.0", "2:05.25")] == [48500, 77000, 77000, 125250]
+    for bad in ("117000", "77", "1:77", "0:01:17", "", None):
+        with pytest.raises(ValueError):
+            gemini._ms(bad)
+
+    moment = {"start": "1:02.0", "end": "1:25.5", "evidence": "x", "reason": "y", "uses": ["standalone"], "quality": {}}
+
+    def answer(m):
+        text = json.dumps({"schema_version": 1, "summary": "s", "moments": [m]})
+        reply = {"candidates": [{"content": {"parts": [{"text": text}]}}],
+                 "usageMetadata": {"promptTokenCount": 1_000_000}}
+        monkeypatch.setattr(gemini, "_call", lambda *a, **k: type("R", (), {"json": lambda self: reply})())
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    monkeypatch.setattr(gemini, "_upload", lambda p: {"name": "files/x", "uri": "u"})
+    monkeypatch.setattr(gemini, "_delete", lambda name: None)
+    answer(dict(moment))
+    body, cost, _ = gemini.analyse(tmp_path / "p.mp4")
+    [m] = analysis.validate(body, 85820)["moments"]
+    assert (m["start_ms"], m["end_ms"]) == (62000, 85500) and cost == pytest.approx(gemini.PRICE_IN)
+    answer({**moment, "end": "125500"})
+    with pytest.raises(gemini.GeminiError) as e:
+        gemini.analyse(tmp_path / "p.mp4")
+    assert e.value.cost > 0 and not e.value.transient  # a refused answer still counts toward the budget

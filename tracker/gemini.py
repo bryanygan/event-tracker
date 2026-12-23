@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from pathlib import Path
 
@@ -28,6 +29,7 @@ PRICE_IN = float(os.getenv("GEMINI_PRICE_IN_PER_M", "0.75"))
 PRICE_OUT = float(os.getenv("GEMINI_PRICE_OUT_PER_M", "3.75"))
 TOKENS_PER_SECOND = 332        # high media resolution video (~300/s) + audio (32/s)
 OUTPUT_ALLOWANCE = 6000        # tokens of answer + thinking assumed per call when estimating
+# The cache key: raising it pays to analyse every video again. Asking for times as M:SS (2026-12-22) didn't raise it.
 PROMPT_VERSION = 1
 
 PROMPT = """You are selecting moments from a creator's own vertical concert recordings.
@@ -36,7 +38,8 @@ Return zero to three distinct moments. A weak recording can have zero.
 Prefer a clear setup and payoff. Include enough lead-in to make the payoff
 understandable. Preserve the end of a phrase when possible.
 
-For each moment give start_ms and end_ms in integer milliseconds from the start of the supplied video, the observable
+For each moment give start and end as minutes:seconds from the start of the supplied video, with one decimal
+(0:48.5, 1:17.0), the observable
 evidence, a concise reason to use it, likely mood, best use, and quality problems.
 Distinguish crowd singing from a backing track when possible. If uncertain,
 say so. A stable wide shot can be useful B-roll even with poor sound.
@@ -60,7 +63,7 @@ SCHEMA = {
         "moments": {"type": "ARRAY", "items": {
             "type": "OBJECT",
             "properties": {
-                "start_ms": _INT, "end_ms": _INT,
+                "start": {"type": "STRING"}, "end": {"type": "STRING"},
                 "evidence": {"type": "STRING"}, "reason": {"type": "STRING"}, "mood": {"type": "STRING"},
                 "uses": {"type": "ARRAY", "items": {"type": "STRING", "enum": ["standalone", "b_roll"]}},
                 "tags": {"type": "ARRAY", "items": {"type": "STRING"}},
@@ -69,7 +72,7 @@ SCHEMA = {
                             "required": ["moment", "audio", "visual", "opening", "caption_potential"]},
                 "issues": {"type": "ARRAY", "items": {"type": "STRING"}},
             },
-            "required": ["start_ms", "end_ms", "evidence", "reason", "uses", "quality"],
+            "required": ["start", "end", "evidence", "reason", "uses", "quality"],
         }},
         "rejection_reason": {"type": "STRING", "nullable": True},
     },
@@ -137,6 +140,15 @@ def _delete(name: str) -> None:
         log.warning("couldn't delete uploaded file: %s", exc)
 
 
+def _ms(text) -> int:
+    """"1:17.5" -> 77500. Asked for milliseconds, the model sometimes wrote 1:17 as 117000, so it now writes times the
+    way it counts them and the arithmetic happens here. Anything else is refused, never guessed."""
+    m = re.fullmatch(r"(\d{1,3}):([0-5]\d(?:\.\d+)?)", str(text).strip())
+    if not m:
+        raise ValueError(f"unreadable time {str(text)[:20]!r}")
+    return int(m[1]) * 60_000 + round(float(m[2]) * 1000)
+
+
 def analyse(preview: Path) -> tuple[dict, float, dict]:
     """(the model's JSON, cost in USD, token usage) for one preview file."""
     if not key():
@@ -156,6 +168,9 @@ def analyse(preview: Path) -> tuple[dict, float, dict]:
     cost = tokens_in * PRICE_IN / 1e6 + tokens_out * PRICE_OUT / 1e6
     try:
         text = "".join(p.get("text", "") for p in r["candidates"][0]["content"]["parts"])
-        return json.loads(text), cost, {"in": tokens_in, "out": tokens_out}
-    except (KeyError, IndexError, json.JSONDecodeError) as exc:
-        raise GeminiError(f"unreadable answer ({type(exc).__name__})", cost=cost) from exc
+        answer = json.loads(text)
+        for m in answer.get("moments") or []:
+            m["start_ms"], m["end_ms"] = _ms(m.pop("start")), _ms(m.pop("end"))
+        return answer, cost, {"in": tokens_in, "out": tokens_out}
+    except (KeyError, IndexError, TypeError, AttributeError, ValueError) as exc:  # ValueError: bad JSON or a bad time
+        raise GeminiError(f"unreadable answer ({type(exc).__name__}: {str(exc)[:80]})", cost=cost) from exc

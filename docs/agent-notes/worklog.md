@@ -508,3 +508,13 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 - Squash-merged `feature/concert-archive`, then cherry-picked the `feature/video-angles` commits, so the old commit
   with real names stays out of `main`. Resulting tree matched the tested branch; 552 tests and both builds passed.
 - The user switched the PC to `main`; both branches were then deleted locally and on GitHub.
+
+## 2026-12-22 — Gemini times as minutes:seconds
+
+- The 'bad range' failures weren't overshoots: asked for milliseconds, Gemini sometimes wrote 1:17 as 117000. All 11
+  fit that reading, so trimming to the end would have kept the wrong part. It now answers M:SS.s and `gemini._ms`
+  converts. All 11 reran fine ($0.31) and have clip lines. Spend $16.99 of $40.
+- The same slip can land inside a long video unnoticed: 1 of 9 checked was wrong. 26 stored videos fit the pattern
+  (some of the 9 included); not re-analysed. PROMPT_VERSION stays 1: raising it would pay for every video again.
+- Open: research feed articles (WXPN, Song Exploder) also reach `stories.py`, so they can count as a second source.
+- Open: `gemini.PRICE_IN/OUT` double on 2027-01-01; set GEMINI_PRICE_IN_PER_M / _OUT_ then or the cap undercounts.
