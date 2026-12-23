@@ -5,6 +5,8 @@ Run in Terminal on the Mac (macOS asks once whether Terminal may control Photos:
     ~/osxphotos-venv/bin/python scripts/mac/edits_album.py --dry-run   # just count
     ~/osxphotos-venv/bin/python scripts/mac/edits_album.py             # make or update "Concert edits"
 
+    ~/osxphotos-venv/bin/python scripts/mac/edits_album.py --ids FILE --album NAME   # any list of photos ids
+
 The PC says which videos they are (tracker.clips edits): edited in Photos, or a shorter copy saved from a longer
 recording. An album only points at videos, so nothing is copied or re-encoded: full quality, no extra space. This
 only ever adds. Run it again after new cuts reach the PC; videos already in the album are left alone.
@@ -32,10 +34,18 @@ def cuts() -> list[str]:
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--album", default="Concert edits")
+    ap.add_argument("--ids", help="a file with one photos id per line, instead of your cuts (with --album)")
     ap.add_argument("--dry-run", action="store_true", help="count, change nothing")
     args = ap.parse_args(argv)
-    ids = cuts()
-    print(f"{len(ids)} videos you cut yourself.")
+    if args.ids and args.album == "Concert edits":
+        ap.error("--ids needs its own --album name")
+    if args.ids:
+        with open(args.ids, encoding="utf-8") as f:
+            ids = [line.strip() for line in f if UUID.match(line.strip())]
+        print(f"{len(ids)} in the list.")
+    else:
+        ids = cuts()
+        print(f"{len(ids)} videos you cut yourself.")
     if args.dry_run:
         return
 
