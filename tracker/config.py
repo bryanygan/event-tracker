@@ -125,6 +125,11 @@ GENRE_LOOKUP_SKIP_PATTERNS = [r"\bopen mic\b", r"\bkaraoke\b", r"\btrivia\b", r"
                               r"\bshowcase\b", r"\bjam\b", r"\bbingo\b", r"\bbrunch\b", r"\bcomedy\b", r"\bdj set\b",
                               r"\bdance party\b", r"\bfestival\b", r"\bfest\b", r"\bpresents\b", r"\bmarket\b"]
 
+# --- Setlist ideas (tracker/setlist_ideas.py) ---
+SETLIST_IDEAS_DAILY_CALLS = 500        # of setlist.fm's 1,440 a day; "first Philly show in N years" uses the rest
+SETLIST_IDEAS_PER_RUN = 4              # artists looked up ahead of time by each full pipeline run
+SETLIST_IDEAS_DAYS_AHEAD = 45
+
 # --- Content queue (tracker/opportunities.py) ---
 # EXPERIMENTAL weights for "is this a good video right now?", separate from event notability (scoring.py).
 # Guesses from the creator roadmap, not measured: revisit once logged posts have numbers. Bump the version

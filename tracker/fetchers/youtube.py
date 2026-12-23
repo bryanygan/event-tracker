@@ -100,3 +100,26 @@ class YouTubeClient:
                         "published_at": parse_date(details.get("videoPublishedAt") or snip.get("publishedAt")),
                         "categories": []})
         return out
+
+    def comments(self, channel_id: str, terms: str) -> list[dict]:
+        """Up to 100 top-level comments with these words, across all the channel's videos, for one unit:
+        [{id, text, likes, at, video}]. order=relevance makes this call fail with a 400 (2026-12), so it's left out.
+        Who wrote a comment is never kept."""
+        body = self._get("commentThreads", {"part": "snippet", "allThreadsRelatedToChannelId": channel_id,
+                                            "searchTerms": terms, "maxResults": 100, "textFormat": "plainText"})
+        out = []
+        for item in body.get("items") or []:
+            snip = item.get("snippet") or {}
+            top = (snip.get("topLevelComment") or {}).get("snippet") or {}
+            if top.get("textDisplay"):
+                out.append({"id": item["id"], "text": top["textDisplay"], "likes": int(top.get("likeCount") or 0),
+                            "at": top.get("publishedAt") or "", "video": snip.get("videoId")})
+        return out
+
+    def video_titles(self, ids: list[str]) -> dict[str, str]:
+        """video id -> title, 50 per unit."""
+        out = {}
+        for i in range(0, len(ids), 50):
+            body = self._get("videos", {"part": "snippet", "id": ",".join(ids[i:i + 50])})
+            out.update({v["id"]: (v.get("snippet") or {}).get("title") or "" for v in body.get("items") or []})
+        return out

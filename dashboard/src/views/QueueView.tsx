@@ -4,6 +4,7 @@ import { fmtWhen } from '../App'
 import { AlertCard, KIND_LABEL } from './AlertsView'
 import { PostForm } from './PostsView'
 import { PlanControl } from './CalendarView'
+import SetlistPanel from './SetlistPanel'
 import TrendNotes, { TrendPills } from './TrendNotes'
 
 const STAGE_LABEL: Record<Stage, string> = {
@@ -49,6 +50,8 @@ type Props = {
   refreshKey: number; busy: boolean; job: Job | null; summary: Summary | null; onJob: (j: Job) => void; onChange: () => void
   section?: 'main' | 'recaps' // recaps: the Recaps tab (tracker/recaps.py), every recap with a type filter
 }
+
+const CONCERTS: QueueItem['kind'][] = ['new_tour', 'presale_soon', 'weekend', 'stacked_month', 'status_change', 'recap']
 
 const PAGE = 40 // cards per page: the Recaps tab has hundreds
 
@@ -188,6 +191,7 @@ function QueueCard({ item, alert, busy, job, onJob, onChange, recapLabel, format
   const [editingNote, setEditingNote] = useState(false)
   const [logging, setLogging] = useState(false)
   const [planning, setPlanning] = useState(false)
+  const [songs, setSongs] = useState(false)
   const [note, setNote] = useState(item.note ?? '')
   const patch = async (fields: Parameters<typeof api.updateAlert>[1]) => { await api.updateAlert(item.alert_id, fields); onChange() }
   const snoozeDay = () => patch({ snoozed_until: new Date(Date.now() + 864e5).toISOString() })
@@ -261,6 +265,8 @@ function QueueCard({ item, alert, busy, job, onJob, onChange, recapLabel, format
         {alert && <button className={!open && !item.draft && alert.angles.length ? 'ghost' : ''}
           onClick={() => { setExplore(false); setOpen(!open) }}>{open ? 'Close' : item.draft ? 'Open draft' : 'Facts & draft'}</button>}
         {!STATIC && <>
+          {CONCERTS.includes(item.kind) && <button className="ghost" aria-expanded={songs} onClick={() => setSongs(!songs)}
+            title="songs they'll probably play, and ones fans hope for">{songs ? 'Close setlist' : '🎶 Setlist'}</button>}
           {!planning && <button className="ghost" onClick={() => setPlanning(true)}>
             {item.planned_for ? `Planned ${fmtWhen(item.planned_for)}` : series ? 'Plan episode' : 'Plan'}
           </button>}
@@ -280,6 +286,7 @@ function QueueCard({ item, alert, busy, job, onJob, onChange, recapLabel, format
             : <button className="ghost" onClick={() => patch({ status: 'dismissed' })}>Dismiss</button>}
         </>}
       </div>
+      {songs && <SetlistPanel alertId={item.alert_id} onDraft={() => { setExplore(false); setOpen(true); onChange() }} />}
       {planning && <PlanControl alertId={item.alert_id} plannedFor={item.planned_for} series={item.series}
         seriesSet={item.series_set || series || null} knownSeries={knownSeries}
         onDone={() => { setPlanning(false); onChange() }} onCancel={() => setPlanning(false)} />}

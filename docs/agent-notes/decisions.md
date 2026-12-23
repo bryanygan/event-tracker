@@ -450,3 +450,20 @@ correlation on the 545 acts both sources know.
 
 **Kept: Deezer alone.** Last.fm isn't better, and a second signal adds ~0.005. Possible small follow-up (not built):
 check Last.fm only when Deezer's popularity is very low, to catch wrong-artist matches.
+
+## Setlist predictor: how likely songs and wishes are judged (2026-12-23; `tracker/setlist_ideas.py`)
+
+**Likely songs** = weighted share of recent full sets. Backtested on 12 touring artists, ~450 shows. Best settings: a set
+counts half after 4 shows, sets from another tour count 0.2, a prior of 0.5 so nothing reaches 100%. Top five played: 97%
+with sets up to the day before, 94% with sets at least 30 or 90 days old. Songs given 80-89% were played 88-90% of the time.
+No model: the odds are arithmetic, and the panel shows the count behind them.
+
+**Wishes** are opinion, so there is no single "fans want this" number shown. Signals, each weak alone:
+- Asking (45%): comments on the artist's own YouTube channel that ask for a song live. The video names the song.
+- Replays (35%): ListenBrainz plays per listener against the artist's other songs. Total plays only finds the hits.
+- Known (20%): listeners, so a wish isn't only for obscure tracks.
+Time since last played sets the label (grail, comeback), never the score: a long gap alone may mean nobody misses it.
+Reasons it may never happen are shown, not hidden: its era is gone from the set, it needs a guest, few people know it.
+"Never played" is only ever "no logged performance", with the date the counts go back to.
+
+Not used: Reddit and fan forums (no free API that allows it), Last.fm (paid now), an LLM's opinion (it would invent).

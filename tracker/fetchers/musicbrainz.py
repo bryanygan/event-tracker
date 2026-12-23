@@ -51,9 +51,9 @@ class MusicBrainzClient:
                 time.sleep(max(self.retry_waits[attempt], int(retry_after) if retry_after.isdigit() else 0))
         raise requests.RequestException("MusicBrainz rate limit (503)")
 
-    def links(self, mbid: str) -> list[dict]:
+    def links(self, mbid: str, ended: bool = False) -> list[dict]:
         """The artist's own pages MusicBrainz lists: [{"type": homepage|youtube|blog|instagram, "url"}], ended links
-        skipped."""
+        skipped unless asked for."""
         r = self._get(f"{SEARCH_URL}/{mbid}", {"inc": "url-rels"})
         out = []
         for rel in r.json().get("relations") or []:
@@ -61,7 +61,7 @@ class MusicBrainzClient:
             url = (rel.get("url") or {}).get("resource")
             if rel.get("type") == "social network" and "instagram.com/" in (url or ""):
                 kind = "instagram"  # tracker/instagram.py: their tour posters
-            if kind and url and not rel.get("ended"):
+            if kind and url and (ended or not rel.get("ended")):
                 out.append({"type": kind, "url": url})
         return out
 
@@ -80,6 +80,23 @@ class MusicBrainzClient:
         if len(exact) == 1:
             return exact[0]["id"], False
         return None, len(exact) > 1
+
+    def recordings_page(self, mbid: str, page: int) -> tuple[list[dict], int]:
+        """One page (100) of everything recorded under the artist's name, and how many pages there are: [{id, title,
+        released, disambiguation, lead (credited first), feat (who else is credited)}]. Videos are left out.
+        One page at a time so callers can keep what they have: the server turned away half of these in 2026-12."""
+        body = self._get("https://musicbrainz.org/ws/2/recording",
+                         {"artist": mbid, "inc": "artist-credits", "limit": 100, "offset": page * 100}).json()
+        out = []
+        for r in body.get("recordings") or []:
+            credit = r.get("artist-credit") or []
+            if not r.get("title") or r.get("video") or not credit:
+                continue
+            out.append({"id": r["id"], "title": r["title"], "released": r.get("first-release-date") or None,
+                        "disambiguation": r.get("disambiguation") or "",
+                        "lead": (credit[0].get("artist") or {}).get("id") == mbid,
+                        "feat": ", ".join(c["name"] for c in credit[1:] if c.get("name")) or None})
+        return out, -(-int(body.get("recording-count") or 0) // 100)
 
     def find_release_group(self, artist: str, title: str) -> dict | None:
         """The album (release group) by this artist with this title, for its first release date (vinyl.py).

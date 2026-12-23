@@ -27,7 +27,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import (angles, archive_ideas, archive_review, clips, config, context, db, discovery, drafts, health, instagram, listening, llm, manual_events,
                music, news, opportunities, planner, posters, posts, publish, recaps, redraft, remote, scoring, search,
-               research, trends, vinyl, watchlist)
+               research, setlist_ideas, trends, vinyl, watchlist)
 from .scoring import upcoming_events
 
 log = logging.getLogger(__name__)
@@ -335,6 +335,73 @@ def web_context(alert_id: int, refresh: bool = False, c=Depends(get_db)):
     except context.ContextError as exc:
         raise HTTPException(exc.status, str(exc))
     return {"context": found, "usage": context.usage(c)}
+
+
+# --- Setlist ideas (setlist_ideas.py): likely songs and fan wishes for a card's shows. Lookups run in their own
+# thread, one at a time (setlist.fm and MusicBrainz want spaced requests), so drafts and pipeline runs aren't blocked.
+_setlist_lock = threading.Lock()
+_setlist_jobs: dict[str, dict] = {}  # attraction id -> {step, error}; step None = done
+
+
+class SetlistPicks(BaseModel):
+    attraction_id: str
+    likely: list[str] = []
+    hopes: list[str] = []
+
+
+def _setlist_show(c, alert_id: int, attraction_id: str | None) -> tuple[list[dict], dict | None]:
+    try:
+        shows = setlist_ideas.shows_for(c, alert_id)
+    except KeyError:
+        raise HTTPException(404)
+    if attraction_id and not any(s["attraction_id"] == attraction_id for s in shows):
+        raise HTTPException(404, "That artist isn't on this card any more")
+    return shows, next((s for s in shows if not attraction_id or s["attraction_id"] == attraction_id), None)
+
+
+@app.get("/api/alerts/{alert_id}/setlist")
+def setlist(alert_id: int, attraction_id: str | None = None, c=Depends(get_db)):
+    """What's saved for one of the card's shows, and how a running lookup is going. Never waits on the network."""
+    shows, show = _setlist_show(c, alert_id, attraction_id)
+    job = _setlist_jobs.get(show["attraction_id"], {}) if show else {}
+    return {"shows": [{k: s[k] for k in ("attraction_id", "artist", "date", "venue")} for s in shows],
+            "attraction_id": show and show["attraction_id"], "found": show and setlist_ideas.read(c, show),
+            "step": job.get("step"), "error": job.get("error"), "record": setlist_ideas.track_record(c)}
+
+
+@app.post("/api/alerts/{alert_id}/setlist", status_code=202)
+def setlist_lookup(alert_id: int, attraction_id: str, c=Depends(get_db)):
+    _, show = _setlist_show(c, alert_id, attraction_id)
+    job = _setlist_jobs.get(attraction_id)
+    if job and job["step"]:
+        return {"step": job["step"]}  # already looking
+    job = _setlist_jobs[attraction_id] = {"step": "Waiting for another lookup" if _setlist_lock.locked() else "Starting",
+                                          "error": None}
+
+    def work():
+        with _setlist_lock:
+            try:
+                with closing(conn()) as own:
+                    setlist_ideas.gather(own, show, step=lambda s: job.update(step=s))
+            except setlist_ideas.NotFound as exc:
+                job["error"] = str(exc)
+            except Exception as exc:  # the type only: request errors can carry a key in their URL
+                log.warning("Setlist lookup failed: %s", type(exc).__name__)
+                job["error"] = "The lookup failed. Try again in a few minutes."
+            finally:
+                job["step"] = None
+    threading.Thread(target=work, daemon=True).start()
+    return {"step": job["step"]}
+
+
+@app.post("/api/alerts/{alert_id}/setlist/draft")
+def setlist_draft(alert_id: int, body: SetlistPicks, c=Depends(get_db)):
+    """The songs you picked as a draft. Written by Python from the saved lookup; no model."""
+    _setlist_show(c, alert_id, body.attraction_id)
+    try:
+        return {"draft_id": setlist_ideas.save_draft(c, alert_id, body.attraction_id, body.likely, body.hopes)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @app.get("/api/context/usage")

@@ -19,6 +19,20 @@ export type ShowFacts = {
 }
 
 // A new draft with your notes: `add` are event ids, `drop` are show keys ("artist|date")
+/** Likely songs and fan wishes for a card's shows (tracker/setlist_ideas.py) */
+export type LikelySong = { key: string; title: string; cover_of: string | null; odds: number; played: number; of: number; why: string }
+export type HopeSong = {
+  key: string; title: string; label: 'grail' | 'comeback' | 'asked' | 'deep_cut'; chance: 'could happen' | 'long shot' | 'miracle'
+  why: string[]; against: string[]; quote: string | null; quote_url: string | null; released: string | null
+}
+export type SetlistCard = {
+  shows: { attraction_id: string; artist: string; date: string; venue: string | null }[]
+  attraction_id: string | null
+  found: { likely: LikelySong[]; hopes: HopeSong[]; notes: string[]; checked_at: string
+    basis: { shows: number; newest: string | null; tour: string | null; logged: number; url: string | null; comments: number } } | null
+  step: string | null; error: string | null
+  record: { shows: number; hit: number; of: number; recent: { artist: string; date: string; url: string | null; top5: string[]; top5_of: number; hopes: string[] }[] }
+}
 export type RedraftRequest = { note?: string; add?: string[]; drop?: string[]; deep?: boolean } // deep: vinyl web research
 
 // A show you could add to a list idea, and why the idea left it out
@@ -562,6 +576,9 @@ const staticApi = {
   regenerate: readOnly,
   candidates: () => Promise.resolve<DraftCandidate[]>([]),
   lookupContext: readOnly,
+  setlist: readOnly,
+  setlistLookup: readOnly,
+  setlistDraft: readOnly,
   posters: (_id: number) => Promise.resolve<Poster[]>([]), // posters stay off snapshots (they're the venues')
   updateDraft: readOnly,
   events: ({ q = '', genre = '', days = 60 }: { q?: string; genre?: string; kind?: EventKind; days?: number }) =>
@@ -716,6 +733,12 @@ const liveApi = {
     req<ShowSaved>(`/api/archive/shows/${id}/confirm`, { method: 'POST', body: JSON.stringify(body) }),
   skipShow: (id: number) => req<{ ok: boolean }>(`/api/archive/shows/${id}/skip`, { method: 'POST' }),
   unskipShow: (id: number) => req<{ ok: boolean }>(`/api/archive/shows/${id}/unskip`, { method: 'POST' }),
+  setlist: (alertId: number, attractionId?: string) =>
+    req<SetlistCard>(`/api/alerts/${alertId}/setlist${attractionId ? `?attraction_id=${encodeURIComponent(attractionId)}` : ''}`),
+  setlistLookup: (alertId: number, attractionId: string) =>
+    req<{ step: string }>(`/api/alerts/${alertId}/setlist?attraction_id=${encodeURIComponent(attractionId)}`, { method: 'POST' }),
+  setlistDraft: (alertId: number, attraction_id: string, likely: string[], hopes: string[]) =>
+    req<{ draft_id: number }>(`/api/alerts/${alertId}/setlist/draft`, { method: 'POST', body: JSON.stringify({ attraction_id, likely, hopes }) }),
   research: (id?: number) => req<Research>(id ? `/api/research?alert_id=${id}` : '/api/research'),
   picks: (view: PicksView = 'today', after?: number) =>
     req<Picks>(`/api/archive/picks?view=${view}${after ? `&after=${after}` : ''}`),

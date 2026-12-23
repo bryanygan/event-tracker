@@ -21,7 +21,7 @@ from datetime import datetime
 from logging.handlers import RotatingFileHandler
 
 from . import (archive_ideas, config, context, db, detectors, drafts, genres, instagram, posters, publish, recaps,
-               showcase, store, vinyl, watchlist)
+               setlist_ideas, showcase, store, vinyl, watchlist)
 from .fetchers import deezer, setlistfm
 from .fetchers import ticketmaster as tm
 from .fetchers import experiences, venue_calendars
@@ -219,6 +219,8 @@ def run(from_cache: bool = False, make_drafts: bool = True, conn=None, midday: b
             setlistfm.enrich_history(conn, limit=config.MIDDAY_SETLIST_ARTISTS if midday else setlistfm.MAX_ARTISTS_PER_RUN)
         except Exception as exc:
             log.warning("setlist.fm history failed: %s", exc)
+        if not (midday or from_cache):  # likely songs and fan wishes for the strongest coming shows
+            log.info("Setlist ideas: %s", setlist_ideas.refresh(conn))  # never raises
 
         alerts = detectors.run_all(conn, run_id)
         new_alert_ids = detectors.save_alerts(conn, alerts)

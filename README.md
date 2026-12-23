@@ -20,13 +20,14 @@ The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 
 ---
 
-## Current state (2026-12-22)
+## Current state (2026-12-23)
 
 | Area | State |
 |---|---|
 | Event tracking, drafts, What to post, Recaps, Posters, Vinyl, Music news | Live on `main`, running twice a day |
 | Searchable ideas and eight video formats with script previews | Live on `main` |
 | Hook analytics, footage matches, research and recurring series | Live on `main`. New feeds populate at the next news check |
+| Setlist predictor on concert cards | Built on `feature/setlist-predictor`, not merged yet |
 | Post from Archive (concert footage) | Live on `main` |
 | Footage imported | ~1,080 videos from confirmed nights; about 900 more (82 GB) queued in batches of 100 |
 | Song facts on clips | Live: release year / age, album, Grammys, biggest vs underrated, opened / closed the show, tour stats |
@@ -78,6 +79,22 @@ Open http://127.0.0.1:8765 on the PC, or the same dashboard on your phone throug
 | Then and now | A confirmed or corroborated release story includes a previous title from the catalog |
 
 The formats use stored facts. They add no external requests, paid lookups or extra queue entries.
+
+### Predict the setlist
+
+Concert cards in **What to post** have a **Setlist** button. The first lookup takes about a minute; the daily run
+looks up the strongest shows of the next 45 days by itself.
+
+- **You'll probably hear**: odds from the artist's recent sets on setlist.fm. Newer shows and the current tour count
+  most. Tested on ~450 past shows by 12 artists: 97% of the top five were played using sets up to the day before, 94%
+  using sets at least a month old.
+- **Worth hoping for**: songs fans ask for in comments on the artist's YouTube, songs fans replay unusually often
+  (ListenBrainz), and how long since each was played. Labels: *Grail*, *Been a while*, *Fans are asking*, *Fan favorite*.
+  Each one shows its evidence, what counts against it, and a chance: could happen, long shot or miracle.
+
+Tick 3–5 likely songs and a few hopes, then save them as a draft (no AI call). You add why you want them. After the show,
+the prediction is checked against the real setlist and the panel keeps score. setlist.fm is written by fans, so
+"no logged performance" doesn't mean never.
 
 ### Build a recurring series
 
@@ -199,7 +216,7 @@ plain rules decide what's worth a video, and the model only turns a small JSON o
 | [Ticketmaster Discovery API](https://developer.ticketmaster.com/) | Concerts within 30 mi of City Hall, team home games, comedy, presale windows, genres | Free key |
 | Venue websites | Shows at rooms that sell through Tixr, DICE or Etix (8 venues) | Public pages; robots.txt checked; one request per venue per run |
 | [Deezer](https://developers.deezer.com/api) | Artist popularity, genres, new releases, an artist's top tracks | Public, no key |
-| [setlist.fm](https://api.setlist.fm/docs/1.0/index.html) | Last Philly show, setlists of a night, a tour's setlists | Free key, non-commercial use, credited in captions |
+| [setlist.fm](https://api.setlist.fm/docs/1.0/index.html) | Last Philly show, setlists of a night, a tour's setlists, setlist predictions | Free key, non-commercial use, credited in captions |
 | News feeds, [YouTube Data API](https://developers.google.com/youtube/v3), iTunes | Music news and new releases | RSS; free key; public |
 | [Discogs](https://www.discogs.com/developers) | Vinyl ideas | Personal token |
 | Instagram (Business Discovery) | Show posters from venues' and artists' posts | Your own creator account, read only |

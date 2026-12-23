@@ -420,3 +420,16 @@ table.bill button.copy { margin-right: 3px; }
 .song-suggestions li.muted { padding: 10px 12px; }
 .song-suggestions button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; min-height: 44px; padding: 8px 12px; background: none; border: 0; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
 .song-suggestions button:active { background: var(--line); }
+
+/* Setlist ideas on What to post */
+.setlist-panel { margin: 12px 0; overflow-wrap: anywhere; }
+.setlist-panel fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 10px 0; padding: 6px 12px 10px; min-width: 0; }
+.setlist-panel legend { font-weight: 600; padding: 0 6px; }
+.song-row { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; }
+.song-row + .song-row { border-top: 1px solid var(--line); }
+.song-row > input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; }
+.song-row ul { margin: 4px 0 0; padding-left: 18px; }
+.song-row p { margin: 4px 0 0; }
+.song-odds { min-width: 2.8em; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--accent); }
+.song-why { display: block; }
+.setlist-panel .pill { display: inline-block; white-space: nowrap; }

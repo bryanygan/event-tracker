@@ -556,3 +556,11 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 - Festival set times found on the web can be outdated: check them against a song recognised on that stage.
 - Shazam limits the PC's address after a few hundred quick samples. Use ACRCloud for one-off checks and leave Shazam for batches.
 - First run on the PC: 164 post videos against 1,078 recordings, 68 posts found (44 as before, 24 more in batch 12), plus the 2 found by eye.
+
+## 2026-12-23 — Setlist predictor on What to post
+
+- `tracker/setlist_ideas.py`: likely songs and songs worth hoping for, on concert cards. How each is judged and the
+  backtest are in decisions.md. API: GET/POST `/api/alerts/{id}/setlist`, POST `.../setlist/draft`.
+- Looked at with three real artists of different sizes and in the browser at desktop and phone width: lookups took 4-77 s.
+- Found on the way: Last.fm answers "Pro Required" to every method now, so discovery.py's related artists and tags get
+  nothing. Not fixed: needs the user to pay or a replacement source.
