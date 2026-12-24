@@ -16,10 +16,9 @@ and eligible recordings for the editor. Run the usual news job to populate feeds
 
 ## Footage batches (2026-12-24)
 
-The five-batch chain (11 to 15) ended 2026-12-23: 498 videos added, none failed to import. Batch 15 hit Gemini HTTP 429 from about
-8:39 PM: 21 videos have no Gemini moments and 77 moments have no clip lines. The reason for the 429 isn't known yet (read the response
-body: rate, daily quota or billing). Redo with `analysis.run_many` and `clip_batch.write_lines` for those rendition ids, listed
-in the batch's `.result.json`. The copies were deleted after import, so check the PC still has the previews first.
+The five-batch chain (11 to 15) ended 2026-12-23: 498 videos added, none failed. Gemini refused calls near the end of batch 15
+(Google's monthly spend cap, since raised); the 21 videos and all 98 moments' clip lines were redone 2026-12-24. Spent $25.76 of $40.
+598 videos (53 GB) are left and the PC has about 17 GB free, so the rest waits for storage or goes in small batches.
 
 ## What the user wants
 

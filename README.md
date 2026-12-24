@@ -33,7 +33,7 @@ The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 | Post from Archive (concert footage) | Live on `main` |
 | Footage imported | ~1,380 videos from confirmed nights; about 600 more wait for disk space |
 | Song facts on clips | Live: release year / age, album, Grammys, biggest vs underrated, opened / closed the show, tour stats |
-| Paid spend (footage analysis) | ~$25 of a $40 cap (about $1.70 per 100 videos) |
+| Paid spend (footage analysis) | ~$26 of a $40 cap (about $1.70 per 100 videos) |
 | Next | Add storage on the PC, then import the rest |
 
 Older footage waits for more disk space on the PC; everything else keeps working while it does.
