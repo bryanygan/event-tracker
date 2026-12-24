@@ -460,7 +460,10 @@ No model: the odds are arithmetic, and the panel shows the count behind them.
 
 **Wishes** are opinion, so there is no single "fans want this" number shown. Signals, each weak alone:
 - Asking (45%): comments on the artist's own YouTube channel that ask for a song live. The video names the song.
-- Replays (35%): ListenBrainz plays per listener against the artist's other songs. Total plays only finds the hits.
+- Replays (35%): plays per listener against the artist's other songs. Total plays only finds the hits. Last.fm's counts since
+  2026-12-24: 43 and 113 times ListenBrainz's listeners per song for the two artists compared, and the same ranking overall (rank
+  correlation 0.75 and 0.70). ListenBrainz steps in without a key, on an error, or when most of Last.fm's top songs aren't
+  this artist's (Last.fm merges artists who share a name). Never both in one list: the counts can't be compared.
 - Known (20%): listeners, so a wish isn't only for obscure tracks.
 Time since last played sets the label (grail, comeback), never the score: a long gap alone may mean nobody misses it.
 Reasons it may never happen are shown, not hidden: its era is gone from the set, it needs a guest, few people know it.

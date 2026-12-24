@@ -62,6 +62,12 @@ class LastfmClient:
                  "rank": int((a.get("@attr") or {}).get("rank") or i + 1)}
                 for i, a in enumerate((body.get("topartists") or {}).get("artist", []))]
 
+    def top_tracks(self, artist: str, limit: int = 1000) -> list[dict]:
+        """[{title, plays, listeners}], all time, most played first (setlist_ideas.py). 1000 is the most per call."""
+        body = self._get("artist.gettoptracks", artist=artist, limit=limit, autocorrect=1) or {}
+        return [{"title": t["name"], "plays": int(t.get("playcount") or 0), "listeners": int(t.get("listeners") or 0)}
+                for t in (body.get("toptracks") or {}).get("track", [])]
+
     def info(self, artist: str) -> dict | None:
         """{name, mbid, url, listeners, playcount, tags} or None if Last.fm doesn't know them."""
         body = self._get("artist.getinfo", artist=artist, autocorrect=1)

@@ -292,3 +292,39 @@ def test_a_draft_only_claims_what_was_read():
     assert "logged performance of “Ember” since " in script  # older shows weren't read
     found = si.ideas({**h, "complete": True}, catalog(*FILLER, song("Ember", listens=6000)), None, SHOW["date"])
     assert "logged performance of “Ember”." in si.plan(SHOW, found, [], ["ember"])["script"]
+
+
+class LastFm:
+    def __init__(self, titles, fail=False):
+        self.titles, self.fail = titles, fail
+
+    def top_tracks(self, artist):
+        if self.fail:
+            raise requests.HTTPError("no")
+        return [{"title": t, "plays": 90000 - 1000 * i, "listeners": 9000} for i, t in enumerate(self.titles)] + \
+               [{"title": f"{t} (Live)", "plays": 10, "listeners": 5} for t in self.titles]
+
+
+class DownLB:
+    def recordings(self, ids):
+        raise requests.HTTPError("busy")
+
+
+def counts(conn, lastfm, lb=None):
+    return si.fetch_catalog(conn, MB([[*CORE, "Kite"]]), lb or LB(), "mb-1", lastfm=lastfm, artist="Paper Lanterns")
+
+
+def test_last_fm_counts_win_and_one_source_covers_every_song(conn):
+    got = counts(conn, LastFm(CORE), DownLB())  # ListenBrainz isn't needed then
+    assert got["plays_from"] == "Last.fm" and not got["incomplete"]
+    assert (got["songs"]["glasshour"]["listens"], got["songs"]["glasshour"]["listeners"]) == (90000, 9000)
+    assert got["songs"]["kite"]["listeners"] == 0  # not topped up from ListenBrainz: its counts can't be compared
+    basis = si.ideas(hist(past(10, CORE)), got, None, SHOW["date"])["basis"]
+    assert basis["plays_from"] == "Last.fm"
+
+
+@pytest.mark.parametrize("lastfm", [None, LastFm(CORE, fail=True), LastFm([]), LastFm(["Another", "Act's", "Songs", "Glass Hour"])])
+def test_listenbrainz_steps_in_when_last_fm_cant_be_used(conn, lastfm):
+    """No key, an error, nothing found, or a different artist of the same name."""
+    got = counts(conn, lastfm)
+    assert got["plays_from"] == "ListenBrainz" and got["songs"]["kite"]["listeners"] == 400

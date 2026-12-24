@@ -578,3 +578,9 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 - The user bought Last.fm Pro after a Deezer-only version was built. `feature/deezer-discovery` now uses both (decisions.md). Real run
   on a copy of the database: 150 candidates in 55 s, most named by both sources.
 - After deploying, run `discovery.refresh(conn, force=True)` once: the last refresh (2026-12-19) got nothing from Last.fm.
+
+## 2026-12-24 — Setlist hopes from Last.fm play counts
+
+- `feature/lastfm-hopes`: one more call per artist (`artist.getTopTracks`, 1000 songs). Songs fans ask for now rank first more
+  often, since both signals agree. After deploying, delete `song_insights` rows of kind `live_catalog` once, or cached artists keep
+  ListenBrainz counts for up to 30 days.

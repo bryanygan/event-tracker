@@ -95,7 +95,7 @@ export default function SetlistPanel({ alertId, onDraft }: { alertId: number; on
         </div>
         <p className="small muted">
           Setlists from {found.basis.url ? <a href={found.basis.url} target="_blank" rel="noreferrer">setlist.fm ↗</a> : 'setlist.fm'}, written by fans.
-          Replays from ListenBrainz.{found.basis.comments > 0 && ` ${found.basis.comments} YouTube comments searched.`}
+          Replays from {found.basis.plays_from}.{found.basis.comments > 0 && ` ${found.basis.comments} YouTube comments searched.`}
           {record.shows > 0 && ` So far ${record.hit} of ${record.of} top picks were played, over ${record.shows} Philly ${record.shows === 1 ? 'show' : 'shows'}.`}
         </p>
         {record.recent.some((r) => r.hopes.length) && <p className="small">A wish came true: {record.recent.filter((r) => r.hopes.length)

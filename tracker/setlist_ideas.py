@@ -8,7 +8,7 @@ month old, and the odds match how often songs were really played. `check_past` k
 **Hopes** are opinion, so nothing here says "fans want this" without showing why. Three signals, none enough alone:
   - fans asking for it: YouTube comments on the artist's own channel that ask for a song live. The video a comment sits
     on says which song it means ("now add this to the setlist");
-  - fans replaying it: ListenBrainz plays per listener against the artist's other songs. A deep cut few people know but
+  - fans replaying it: Last.fm plays per listener (ListenBrainz without a Last.fm key) against the artist's other songs. A deep cut few people know but
     those who do play over and over is what "underrated" looks like in data;
   - how long it's been: logged shows and time since it was last played.
 Each hope also says what counts against it (nothing from that era in the set, a guest it needs, a small audience), and
@@ -56,6 +56,8 @@ HOPE_MAX_ODDS = 0.25     # above this it isn't a wish, it's a rotation song
 SHOW_HOPES = 12
 COMEBACK_SHOWS, COMEBACK_DAYS, COMEBACK_PLAYS = 20, 365, 3
 GRAIL_SHOWS, GRAIL_DAYS = 60, 5 * 365
+MIN_LISTENERS = {"Last.fm": 200, "ListenBrainz": 25}  # plays per listener means little with a handful of listeners
+SAME_ARTIST = 0.5        # this share of Last.fm's top songs must be theirs, or it's another artist of that name
 FEW_LISTENERS = 0.25     # the bottom quarter of the artist's songs
 SAME_SONG = 0.88         # spelling this close is the same song
 ERA_DAYS = 400           # songs released this close together count as the same era
@@ -152,10 +154,31 @@ def predict(shows: list[dict]) -> dict[str, float]:
     return {k: (w + PRIOR / 2) / (total + PRIOR) for k, w in played.items()}
 
 
-# --- the artist's songs: release dates (MusicBrainz) and how fans play them (ListenBrainz) -------------------------------
+# --- the artist's songs: release dates (MusicBrainz) and how fans play them (Last.fm or ListenBrainz) -------------------------------
 
-def fetch_catalog(conn, mb, lb, mbid: str, step=lambda s: None) -> dict:
-    """{songs: {song key: {title, released, listens, listeners, feat}}}: songs they lead, studio versions only.
+def _lastfm_counts(lastfm, artist: str, songs: dict[str, dict]) -> dict[str, tuple[int, int]]:
+    """song key -> (plays, listeners) on Last.fm, or {} when it can't be used. One source for every song: counts from
+    two sites can't be compared."""
+    try:
+        tracks = lastfm.top_tracks(artist)
+    except (requests.RequestException, ValueError) as exc:
+        log.warning("Last.fm: %s", _why(exc))
+        return {}
+    out: dict[str, tuple[int, int]] = {}
+    for t in tracks:  # the version most people play, as with ListenBrainz
+        k = song_key(t["title"])
+        if k and t["listeners"] > out.get(k, (0, 0))[1]:
+            out[k] = (t["plays"], t["listeners"])
+    top = list(out)[:20]
+    if not top or sum(k in songs for k in top) < SAME_ARTIST * len(top):
+        if top:
+            log.info("Last.fm's top songs don't match this artist's: not used")
+        return {}
+    return out
+
+
+def fetch_catalog(conn, mb, lb, mbid: str, step=lambda s: None, lastfm=None, artist: str = "") -> dict:
+    """{songs: {song key: {title, released, listens, listeners, feat}}, plays_from}: songs they lead, studio versions only.
     Pages are kept as they come, so a lookup MusicBrainz cuts short is used as far as it got ("incomplete") and
     finished next time."""
     cached = _get(conn, KIND_CATALOG, mbid, CATALOG_DAYS)
@@ -182,7 +205,7 @@ def fetch_catalog(conn, mb, lb, mbid: str, step=lambda s: None) -> dict:
         counts = lb.recordings([r["id"] for r in recordings])
     except requests.RequestException as exc:
         log.warning("ListenBrainz: %s", _why(exc))
-        counts, incomplete = {}, True
+        counts = None
     songs: dict[str, dict] = {}
     for r in recordings:
         if VERSION.search(r["disambiguation"] or "") or \
@@ -196,10 +219,15 @@ def fetch_catalog(conn, mb, lb, mbid: str, step=lambda s: None) -> dict:
         s = songs.setdefault(k, {"title": r["title"], "released": None, "listens": 0, "listeners": 0, "feat": r["feat"]})
         if r["released"] and (s["released"] is None or r["released"] < s["released"]):
             s["released"] = r["released"]
-        listens, listeners = counts.get(r["id"], (0, 0))
+        listens, listeners = (counts or {}).get(r["id"], (0, 0))
         if listeners > s["listeners"]:  # the version most people play; others are live cuts and re-releases
             s.update(title=r["title"], listens=listens, listeners=listeners, feat=r["feat"])
-    out = {"songs": songs, "incomplete": incomplete}
+    # ListenBrainz still picks each song's title above; Last.fm has far more listeners, so its counts win
+    fm = _lastfm_counts(lastfm, artist, songs) if lastfm and songs else {}
+    for k, s in songs.items() if fm else ():
+        s["listens"], s["listeners"] = fm.get(k, (0, 0))
+    incomplete = incomplete or (counts is None and not fm)
+    out = {"songs": songs, "incomplete": incomplete, "plays_from": "Last.fm" if fm else "ListenBrainz"}
     _put(conn, KIND_CATALOG, mbid, out)
     if not incomplete:
         conn.execute("DELETE FROM song_insights WHERE kind=? AND key=?", (KIND_PAGES, mbid))
@@ -372,7 +400,8 @@ def ideas(history: dict, songs: dict | None, asks: dict | None, before: str) -> 
     twins = {k for k in catalog if k not in plays and difflib.get_close_matches(k, plays, 1, SAME_SONG)}
     own = {k: s for k, s in catalog.items() if s["listeners"] > 0 and k not in twins}
     top = max((s["listeners"] for s in own.values()), default=0)
-    floor = max(25, top * 0.01)  # plays per listener means little with a handful of listeners
+    plays_from = (songs or {}).get("plays_from", "ListenBrainz")
+    floor = max(MIN_LISTENERS[plays_from], top * 0.01)
     solid = {k: s for k, s in own.items() if s["listeners"] >= floor}
     ratios = sorted(s["listens"] / s["listeners"] for s in solid.values())
     sizes = sorted(s["listeners"] for s in solid.values())
@@ -418,7 +447,7 @@ def ideas(history: dict, songs: dict | None, asks: dict | None, before: str) -> 
             why.append(f"Fans replay it: {s['listens'] / s['listeners']:.1f} plays per listener, more than "
                        f"{min(99, round(replay * 100))}% of their songs")
         elif size is not None and size >= 0.75:
-            why.append(f"One of their most played songs (top {max(1, round((1 - size) * 100))}% on ListenBrainz)")
+            why.append(f"One of their most played songs (top {max(1, round((1 - size) * 100))}% on {plays_from})")
         if never:
             if shows:
                 back = max(first_logged, released[:10] if len(released) == 10 else first_logged)
@@ -452,7 +481,7 @@ def ideas(history: dict, songs: dict | None, asks: dict | None, before: str) -> 
     return {"likely": likely, "hopes": keep[:SHOW_HOPES], "notes": notes,
             "basis": {"shows": len(window), "newest": newest, "tour": recent[0]["tour"] if recent else None,
                       "logged": len(shows), "since": None if history["complete"] else first_logged, "url": recent[0]["url"] if recent else None,
-                      "comments": (asks or {}).get("read", 0)}}
+                      "comments": (asks or {}).get("read", 0), "plays_from": plays_from}}
 
 
 # --- which shows a card is about -------------------------------------------------------------------------------------
@@ -497,9 +526,10 @@ class NotFound(Exception):
     """Shown as-is."""
 
 
-def gather(conn, show: dict, step=lambda s: None, setlistfm=None, mb=None, lb=None, yt=None) -> dict:
+def gather(conn, show: dict, step=lambda s: None, setlistfm=None, mb=None, lb=None, yt=None, lastfm=None) -> dict:
     """Look the artist up (about a minute the first time). setlist.fm is needed; the other sources only add to hopes,
     so one being down is a note rather than a failure."""
+    from .fetchers.lastfm import LastfmClient
     from .fetchers.listenbrainz import ListenBrainzClient
     from .fetchers.musicbrainz import MusicBrainzClient
     from .fetchers.news_rss import FeedError
@@ -524,7 +554,8 @@ def gather(conn, show: dict, step=lambda s: None, setlistfm=None, mb=None, lb=No
     if history is None:
         raise NotFound(f"setlist.fm has no shows logged for {show['artist']}")
     mb = mb or MusicBrainzClient(retry_waits=MB_WAITS)
-    found = fetch_catalog(conn, mb, lb or ListenBrainzClient(), mbid, step)
+    lastfm = lastfm or (LastfmClient() if config.LAST_FM_API_KEY else None)
+    found = fetch_catalog(conn, mb, lb or ListenBrainzClient(), mbid, step, lastfm, show["artist"])
     yt = yt or YouTubeClient()
     if yt.key:
         titles = {k: s["title"] for k, s in found["songs"].items()}

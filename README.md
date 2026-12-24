@@ -28,7 +28,8 @@ The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 | Searchable ideas and eight video formats with script previews | Live on `main` |
 | Hook analytics, footage matches, research and recurring series | Live on `main`. New feeds populate at the next news check |
 | Setlist predictor on concert cards | Live on `main` |
-| Discover reads Last.fm and Deezer together | Built on `feature/deezer-discovery`, not merged yet |
+| Discover reads Last.fm and Deezer together | Live on `main` |
+| Setlist hopes use Last.fm play counts | Built on `feature/lastfm-hopes`, not merged yet |
 | Post from Archive (concert footage) | Live on `main` |
 | Footage imported | ~1,380 videos from confirmed nights; about 600 more wait for disk space |
 | Song facts on clips | Live: release year / age, album, Grammys, biggest vs underrated, opened / closed the show, tour stats |
@@ -90,7 +91,7 @@ looks up the strongest shows of the next 45 days by itself.
   most. Tested on ~450 past shows by 12 artists: 97% of the top five were played using sets up to the day before, 94%
   using sets at least a month old.
 - **Worth hoping for**: songs fans ask for in comments on the artist's YouTube, songs fans replay unusually often
-  (ListenBrainz), and how long since each was played. Labels: *Grail*, *Been a while*, *Fans are asking*, *Fan favorite*.
+  (Last.fm play counts), and how long since each was played. Labels: *Grail*, *Been a while*, *Fans are asking*, *Fan favorite*.
   Each one shows its evidence, what counts against it, and a chance: could happen, long shot or miracle.
 
 Tick 3–5 likely songs and a few hopes, then save them as a draft (no AI call). You add why you want them. After the show,

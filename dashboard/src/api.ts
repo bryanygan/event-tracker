@@ -29,7 +29,7 @@ export type SetlistCard = {
   shows: { attraction_id: string; artist: string; date: string; venue: string | null }[]
   attraction_id: string | null
   found: { likely: LikelySong[]; hopes: HopeSong[]; notes: string[]; checked_at: string
-    basis: { shows: number; newest: string | null; tour: string | null; logged: number; url: string | null; comments: number } } | null
+    basis: { shows: number; newest: string | null; tour: string | null; logged: number; url: string | null; comments: number; plays_from: string } } | null
   step: string | null; error: string | null
   record: { shows: number; hit: number; of: number; recent: { artist: string; date: string; url: string | null; top5: string[]; top5_of: number; hopes: string[] }[] }
 }
