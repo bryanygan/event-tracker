@@ -419,7 +419,7 @@ export type Candidate = {
   first_seen: string; breakout: boolean
 }
 export type DiscoverList = {
-  candidates: Candidate[]; refreshed_at: string | null; enabled: boolean
+  candidates: Candidate[]; refreshed_at: string | null; enabled: boolean; down: string[]
   rules: { min_observations: number; min_days: number; growth_per_week: number; min_mentions: number }
 }
 export type DiscoverAction = 'watch' | 'adjacent' | 'dismiss' | 'restore'
@@ -625,7 +625,7 @@ const staticApi = {
   storyFeedback: readOnly,
   sendStory: readOnly,
   discover: (_status: Candidate['status'] = 'new') =>
-    Promise.resolve<DiscoverList>({ candidates: [], refreshed_at: null, enabled: false,
+    Promise.resolve<DiscoverList>({ candidates: [], refreshed_at: null, down: [], enabled: false,
       rules: { min_observations: 3, min_days: 7, growth_per_week: 0.03, min_mentions: 2 } }),
   decideCandidate: readOnly,
   candidatesIdea: readOnly,

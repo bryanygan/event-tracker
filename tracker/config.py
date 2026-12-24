@@ -31,6 +31,7 @@ SHOWCASE_REPO_URL = os.getenv("SHOWCASE_REPO_URL", "https://github.com/bryanygan
 
 # Web context on idea cards (tracker/context.py). Leave empty to turn lookups off.
 PERPLEXITY_API_KEY = os.getenv("PERPLEXITY_API_KEY", "").strip()
+LAST_FM_API_KEY = os.getenv("LAST_FM_API_KEY", "").strip()  # read-only calls (tracker/discovery.py, M7)
 CONTEXT_CACHE_DAYS = 7      # reuse one lookup per artist this long
 CONTEXT_DAILY_CAP = 10      # all lookups per ET day, failures included (~$0.0016 each)
 CONTEXT_AUTO_PER_DAY = 5    # of which the pipeline may use this many, on "strong" ideas only
@@ -168,17 +169,20 @@ MUSIC_ROUNDUP_MIN = 3
 MUSIC_ROUNDUP_MAX = 8      # releases listed, best first
 MUSIC_ROUNDUP_PER_ARTIST = 2
 # Artist discovery and momentum (tracker/discovery.py, roadmap M7). Experimental, labelled as such on the dashboard.
-DISCOVERY_ENABLED = True           # Deezer, no key needed (Last.fm until it started charging, 2026-12-01)
+DISCOVERY_ENABLED = True           # Deezer needs no key; Last.fm joins in when LAST_FM_API_KEY is set (a Pro account)
 DISCOVERY_REFRESH_DAYS = 7         # similar artists: rebuilt weekly from a week-long cache
 DISCOVERY_SEEDS = 100              # your most-played watchlist artists whose similar artists are read
 DISCOVERY_SIMILAR_PER_SEED = 20
+DISCOVERY_TAGS = ["hyperpop", "underground rap", "plugg", "rage", "pluggnb", "digicore", "alternative rnb",
+                  "bedroom pop", "indie pop", "edm"]
+DISCOVERY_TAG_ARTISTS = 50
 DISCOVERY_MAX_CANDIDATES = 150     # the best-evidenced candidates are kept and snapshotted daily
-METRICS_ARTISTS_PER_CHECK = 15     # daily snapshots, a slice per 30-minute news check (~2 calls each)
+METRICS_ARTISTS_PER_CHECK = 15     # daily snapshots, a slice per 30-minute news check (~3 calls each)
 # Momentum: growth against the artist's own baseline, never audience size. A signal counts only with at least
 # MOMENTUM_MIN_OBS observations spanning MOMENTUM_MIN_DAYS, from a base of at least MOMENTUM_MIN_BASE.
 MOMENTUM_MIN_OBS = 3
 MOMENTUM_MIN_DAYS = 7
-MOMENTUM_MIN_BASE = {("deezer", "fans"): 1000, ("listenbrainz", "listens"): 500}
+MOMENTUM_MIN_BASE = {("deezer", "fans"): 1000, ("lastfm", "listeners"): 2000, ("listenbrainz", "listens"): 500}
 MOMENTUM_GROWTH_PER_WEEK = 0.03    # +3% a week counts as growing
 MOMENTUM_MIN_MENTIONS = 2          # outlets in the last 7 days, and more than the 7 days before
 NEWS_FRESH_HOURS = 24      # announcements: post within a day...

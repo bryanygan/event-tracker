@@ -41,13 +41,14 @@ export default function DiscoverView({ refreshKey, onQueued }: { refreshKey: num
   return (
     <>
       <p className="muted small">
-        <span className="pill">experimental</span> Artists you don't follow yet: Deezer's related artists for your
-        most-played, and guests on your artists' releases. Rebuilt weekly
+        <span className="pill">experimental</span> Artists you don't follow yet: similar artists for your
+        most-played (Last.fm and Deezer), the top artists in your niche tags, and guests on your artists' releases. Rebuilt weekly
         {data?.refreshed_at ? ` (last ${fmtWhen(data.refreshed_at)})` : ''}. Momentum is growth against each artist's own
         numbers, from daily snapshots: it needs {data?.rules.min_observations ?? 3}+ snapshots over {data?.rules.min_days ?? 7}+
         days, and an artist is only marked as breaking out when two signals agree.
       </p>
       {data && !data.enabled && <div className="banner">Discovery is turned off (DISCOVERY_ENABLED in tracker/config.py).</div>}
+      {data && data.down.length > 0 && <div className="banner">{data.down.join(' and ')} didn't answer at the last refresh, so this list is missing its artists.</div>}
       {error && <div className="banner error">{error}</div>}
       {notice && <div className="draft-done" role="status">✓ {notice}</div>}
       <div className="toolbar">
@@ -81,7 +82,9 @@ export default function DiscoverView({ refreshKey, onQueued }: { refreshKey: num
               </div>
               <strong>{c.url ? <a href={c.url} target="_blank" rel="noreferrer">{c.name}</a> : c.name}</strong>
               <div className="muted small">
-                {fmtNum(c.metrics.deezer_fans) ? `${fmtNum(c.metrics.deezer_fans)} Deezer fans` : 'No audience numbers yet'}
+                {[fmtNum(c.metrics.deezer_fans) && `${fmtNum(c.metrics.deezer_fans)} Deezer fans`,
+                  fmtNum(c.metrics.lastfm_listeners) && `${fmtNum(c.metrics.lastfm_listeners)} Last.fm listeners`]
+                  .filter(Boolean).join(' · ') || 'No audience numbers yet'}
               </div>
             </div>
             <span className="muted small nowrap" style={{ marginLeft: 'auto' }}>found {fmtWhen(c.first_seen)}</span>

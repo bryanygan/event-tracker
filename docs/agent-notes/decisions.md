@@ -466,20 +466,22 @@ Time since last played sets the label (grail, comeback), never the score: a long
 Reasons it may never happen are shown, not hidden: its era is gone from the set, it needs a guest, few people know it.
 "Never played" is only ever "no logged performance", with the date the counts go back to.
 
-Not used: Reddit and fan forums (no free API that allows it), Last.fm (paid now), an LLM's opinion (it would invent).
+Not used: Reddit and fan forums (no free API that allows it), Last.fm (not paid for when this was built), an LLM's opinion (it would invent).
 
-## Related artists: Deezer instead of Last.fm (2026-12-23; `tracker/discovery.py`)
+## Similar artists: Last.fm and Deezer together (2026-12-24; `tracker/discovery.py`)
 
-Last.fm's API needs a Pro subscription since 2026-12-01. The user would pay if nothing free was good enough. Compared on
-their 25 most-played artists, 20 suggestions each:
+Last.fm's API needs a Pro subscription since 2026-12-01; the user has one. Compared on their 100 most-played artists, 20 suggestions each:
 
-| Source | Finds |
-|---|---|
-| Deezer `/artist/{id}/related` | All but one of the 25, small underground acts included. 72% of suggestions were already followed, so it fits their taste |
-| ListenBrainz similar artists (labs) | Nothing for 7 of 25, mostly the small ones. The rest is mostly superstars |
-| MusicBrainz tags + ListenBrainz popularity | Two of four niche tags unknown; the biggest "hyperpop" acts aren't hyperpop |
+| | Last.fm | Deezer |
+|---|---|---|
+| Seeds with an answer | 100 | 96 |
+| Already followed (fits their taste) | 56% | 57% |
+| New artists | 555 | 494 |
+| Joint credits to filter out ("X & Y") | 67 | 0 |
 
-**Deezer, from 100 artists instead of 25**: 45 of the 73 Last.fm suggestions still stored came back, plus several hundred others.
+Equally good, but only 199 of the new artists are in both, so each alone misses about half. **Both are used**: being named by both
+counts twice, and places in the list are the weight (Deezer gives no score). Only Last.fm has niche tag lists and listener counts.
+Deezer carries on alone if Last.fm lapses, and Discover says which source didn't answer.
 
-Lost: top artists per niche tag, and Last.fm listeners as a momentum signal. "Breakout" now needs Deezer fans and outlets to
-agree, so it will be rarer. ListenBrainz still doesn't count (thin coverage). Worth paying only if those are missed.
+Free alternatives that weren't good enough: ListenBrainz similar artists (nothing for 7 of the top 25, the rest mostly superstars)
+and MusicBrainz tags (two of four niche tags unknown).

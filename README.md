@@ -20,20 +20,20 @@ The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 
 ---
 
-## Current state (2026-12-23)
+## Current state (2026-12-24)
 
 | Area | State |
 |---|---|
 | Event tracking, drafts, What to post, Recaps, Posters, Vinyl, Music news | Live on `main`, running twice a day |
 | Searchable ideas and eight video formats with script previews | Live on `main` |
 | Hook analytics, footage matches, research and recurring series | Live on `main`. New feeds populate at the next news check |
-| Setlist predictor on concert cards | Built on `feature/setlist-predictor`, not merged yet |
-| Discover's related artists from Deezer (Last.fm now charges) | Built on `feature/deezer-discovery`, not merged yet |
+| Setlist predictor on concert cards | Live on `main` |
+| Discover reads Last.fm and Deezer together | Built on `feature/deezer-discovery`, not merged yet |
 | Post from Archive (concert footage) | Live on `main` |
-| Footage imported | ~1,080 videos from confirmed nights; about 900 more (82 GB) queued in batches of 100 |
+| Footage imported | ~1,380 videos from confirmed nights; about 600 more wait for disk space |
 | Song facts on clips | Live: release year / age, album, Grammys, biggest vs underrated, opened / closed the show, tour stats |
-| Paid spend (footage analysis) | ~$21 of a $40 cap (about $1.70 per 100 videos) |
-| Next | Finish importing within the PC's free space; add storage for the rest |
+| Paid spend (footage analysis) | ~$25 of a $40 cap (about $1.70 per 100 videos) |
+| Next | Add storage on the PC, then import the rest |
 
 Older footage waits for more disk space on the PC; everything else keeps working while it does.
 
@@ -334,7 +334,7 @@ cd ..
 | `GEMINI_API_KEY`, `ARCHIVE_ANALYSIS_BUDGET_USD` | Post from Archive moments and clip lines, with an all-time spend cap |
 | `ACRCLOUD_HOST` / `_ACCESS_KEY` / `_ACCESS_SECRET` | Song ID after Shazam (more accounts: `ACR_HOST1`…) |
 | `ARCHIVE_MEDIA_DIR`, `ARCHIVE_EXPORT_CACHE_GB` | Where footage lives; how much cut-clip cache to keep (default 3 GB) |
-| `YOUTUBE_API_KEY`, `DISCOGS_TOKEN`, `META_ACCESS_TOKEN`, `PERPLEXITY_API_KEY` | Music news, Vinyl, Instagram posters, web context |
+| `YOUTUBE_API_KEY`, `LAST_FM_API_KEY` (needs Last.fm Pro), `DISCOGS_TOKEN`, `META_ACCESS_TOKEN`, `PERPLEXITY_API_KEY` | Music news, similar artists, Vinyl, Instagram posters, web context |
 | `REMOTE_HOST`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `REMOTE_EMAILS` | Phone access through a Cloudflare Tunnel |
 | `LISTENING_DB` | Path to a play-history SQLite file for the taste boost |
 
@@ -401,7 +401,7 @@ tracker/
   db.py                  SQLite schema + additive migrations
   run.py                 the pipeline (what the scheduler runs)
   fetchers/              Ticketmaster, venue calendars, Deezer, setlist.fm, MusicBrainz, Wikidata, Discogs,
-                         YouTube, iTunes, ListenBrainz, news feeds, experiences
+                         YouTube, iTunes, Last.fm, ListenBrainz, news feeds, experiences
   store.py, scoring.py   upserts + change log; notability and taste
   detectors.py           rules that turn data into ideas
   opportunities.py, angles.py, video_plans.py         the queue, hook angles and script previews
@@ -448,7 +448,7 @@ The full reasoning, including what was tried and rejected, is in
 
 ## Not done yet
 
-- More storage on the PC for the rest of the footage (~700 mostly short clips wait for it)
+- More storage on the PC for the rest of the footage (~600 clips wait for it)
 - Merge Post from Archive into `main`
 - Ratings and notes for favourite shows
 - Stream counts on clip lines (no affordable source yet)

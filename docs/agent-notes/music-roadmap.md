@@ -670,8 +670,8 @@ potentially more valuable." "The key is measuring change over time, not simply o
 **Acceptance:** weekly candidates with reasons; momentum shown only when its sample-size rules are met; nothing
 called "trending" without two signals.
 
-**Since 2026-12-23 Deezer's related artists replace Last.fm** (Pro-only since 2026-12-01): 100 seeds, no tag lists,
-momentum from Deezer fans and outlets (decisions.md). What follows is the original build.
+**Since 2026-12-24 Deezer's related artists are read alongside Last.fm's**, from 100 seeds (decisions.md). What follows is the
+original build.
 
 **Built and merged 2026-10-23** (`a11ab00`; `tracker/discovery.py`, `fetchers/lastfm.py`,
 `fetchers/listenbrainz.py`, 8 new tests).

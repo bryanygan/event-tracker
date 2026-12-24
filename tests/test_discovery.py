@@ -3,12 +3,38 @@ import json
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
+import requests
 from fastapi.testclient import TestClient
 
 from tracker import api, catalog, config, db, discovery, drafts, llm, music, watchlist
+from tracker.fetchers.lastfm import LastfmClient, LastfmError
 from tests.test_stories import T0, art, build
 
 NOW = datetime(2026, 10, 23, 16, 0, tzinfo=timezone.utc)
+
+
+class FakeLastfm:
+    def __init__(self, fail=None, quiet=False):
+        self.calls, self.fail, self.quiet = [], fail, quiet
+
+    def _go(self, *call):
+        self.calls.append(call)
+        if self.fail:
+            raise self.fail
+
+    def similar(self, artist, limit=20):
+        self._go("similar", artist)
+        return [] if self.quiet or artist != "Nova Vale" else [
+            {"name": "Echo Bay", "match": 1.0, "mbid": "mb-echo", "url": "https://last.fm/echo"},
+            {"name": "Velvet Static", "match": 0.4, "mbid": None, "url": "https://last.fm/velvet"}]
+
+    def tag_top(self, tag, limit=50):
+        self._go("tag", tag)
+        return [{"name": "Static Bloom", "mbid": None, "url": None, "rank": 3}] if tag == "hyperpop" else []
+
+    def info(self, artist):
+        self._go("info", artist)
+        return {"name": artist, "mbid": None, "url": None, "listeners": 9000, "playcount": 20000, "tags": ["hyperpop"]}
 
 
 class FakeDeezer:
@@ -70,7 +96,7 @@ def test_candidates_come_with_evidence_and_skip_artists_you_follow(conn):
                   [{"provider_id": "1", "title": "Static (feat. Iron Lark)", "record_type": "single",
                     "release_date": "2026-10-16", "url": None}], date(2026, 10, 23))
     dz = FakeDeezer()
-    assert discovery.refresh(conn, dz, NOW) == {"refreshed": True, "candidates": 3, "new": 3}
+    assert discovery.refresh(conn, None, dz, NOW) == {"refreshed": True, "candidates": 3, "new": 3, "down": []}
     listing = discovery.listing(conn)["candidates"]
     names = [c["name"] for c in listing]
     assert names[0] == "Echo Bay" and "Kilo Moon" not in names  # similar to two of yours: the best evidence
@@ -80,9 +106,9 @@ def test_candidates_come_with_evidence_and_skip_artists_you_follow(conn):
     iron = next(c for c in listing if c["name"] == "Iron Lark")
     assert iron["why"] == ["Featured on Kilo Moon's “Static”"]
     # Weekly: a second refresh is skipped; a forced one is served from the week-long cache
-    assert discovery.refresh(conn, dz, NOW + timedelta(days=1)) == {"refreshed": False}
+    assert discovery.refresh(conn, None, dz, NOW + timedelta(days=1)) == {"refreshed": False}
     before = len(dz.calls)
-    discovery.refresh(conn, dz, NOW + timedelta(days=1), force=True)
+    discovery.refresh(conn, None, dz, NOW + timedelta(days=1), force=True)
     assert len(dz.calls) == before
 
     # Your calls stick, and accepting adds them to the watchlist (their news starts matching)
@@ -113,22 +139,22 @@ def test_momentum_needs_samples_a_base_and_two_signals(conn, monkeypatch):
 
 
 def test_snapshots_once_a_day_in_slices(conn):
-    discovery.refresh(conn, FakeDeezer(), NOW)
+    discovery.refresh(conn, None, FakeDeezer(), NOW)
     dz = FakeDeezer()
-    assert discovery.snapshot_due(conn, NOW, limit=3, clients=(dz, FakeLB())) == 3
-    assert discovery.snapshot_due(conn, NOW, limit=10, clients=(dz, FakeLB())) == 1  # 2 followed + 2 candidates
-    assert discovery.snapshot_due(conn, NOW, limit=10, clients=(dz, FakeLB())) == 0  # done for today
+    assert discovery.snapshot_due(conn, NOW, limit=3, clients=(None, dz, FakeLB())) == 3
+    assert discovery.snapshot_due(conn, NOW, limit=10, clients=(None, dz, FakeLB())) == 1  # 2 followed + 2 candidates
+    assert discovery.snapshot_due(conn, NOW, limit=10, clients=(None, dz, FakeLB())) == 0  # done for today
     got = {(r["artist_key"], r["provider"]): r["value"] for r in conn.execute("SELECT * FROM artist_metrics")}
     assert got[("novavale", "deezer")] == 5000 and got[("echobay", "deezer")] == 5000
     echo = conn.execute("SELECT deezer_id, tags FROM artist_candidates WHERE name='Echo Bay'").fetchone()
     assert echo["deezer_id"] == 77 and json.loads(echo["tags"]) == ["Hip-Hop/Rap"]
-    assert discovery.snapshot_due(conn, NOW + timedelta(days=1), limit=10, clients=(dz, FakeLB())) == 4
+    assert discovery.snapshot_due(conn, NOW + timedelta(days=1), limit=10, clients=(None, dz, FakeLB())) == 4
     assert sum(c[0] == "genre" for c in dz.calls) == 2  # looked up once per candidate, not daily
 
 
 def test_a_source_that_goes_quiet_doesnt_replace_the_list(conn):
     """Last.fm's shutdown looked like "no similar artists" and emptied the list for weeks."""
-    discovery.refresh(conn, FakeDeezer(), NOW)
+    discovery.refresh(conn, None, FakeDeezer(), NOW)
     for i in range(5):
         watchlist.add(conn, f"Quiet Act {i}", "core")
         conn.execute("UPDATE artist_identities SET deezer_id=? WHERE name=?", (100 + i, f"Quiet Act {i}"))
@@ -136,9 +162,44 @@ def test_a_source_that_goes_quiet_doesnt_replace_the_list(conn):
     closed.related_to = {}
     later = NOW + timedelta(days=8)
     with pytest.raises(ValueError):
-        discovery.refresh(conn, closed, later)
+        discovery.refresh(conn, None, closed, later)
     assert {c["name"] for c in discovery.listing(conn)["candidates"]} == {"Echo Bay", "Glass Hours"}
     assert discovery._marker(conn, "discovery:refreshed") == NOW  # so it tries again
+
+
+def add_acts(conn, n=5):
+    for i in range(n):
+        watchlist.add(conn, f"Quiet Act {i}", "core")
+
+
+def test_last_fm_and_deezer_together(conn):
+    got = discovery.refresh(conn, FakeLastfm(), FakeDeezer(), NOW)
+    assert got["down"] == []
+    found = {c["name"]: c for c in discovery.listing(conn)["candidates"]}
+    assert set(found) == {"Echo Bay", "Glass Hours", "Velvet Static", "Static Bloom"}
+    assert found["Echo Bay"]["why"] == ["Similar to Kilo Moon, Nova Vale on Deezer and Last.fm"]
+    assert found["Echo Bay"]["score"] == 3.0  # both sources for one seed, one for the other
+    assert found["Velvet Static"]["why"] == ["Similar to Nova Vale on Last.fm"] and found["Velvet Static"]["url"] == "https://last.fm/velvet"
+    assert found["Static Bloom"]["why"] == ["One of Last.fm's top hyperpop artists"]
+
+
+@pytest.mark.parametrize("lastfm", [FakeLastfm(fail=LastfmError("Last.fm error 33: Pro Required")), FakeLastfm(quiet=True)])
+def test_a_lapsed_last_fm_leaves_deezers_list_and_says_so(conn, lastfm):
+    add_acts(conn)
+    assert discovery.refresh(conn, lastfm, FakeDeezer(), NOW)["down"] == ["Last.fm"]
+    got = discovery.listing(conn)
+    assert {c["name"] for c in got["candidates"]} == {"Echo Bay", "Glass Hours"} and got["down"] == ["Last.fm"]
+    assert discovery.snapshot_due(conn, NOW, limit=1, clients=(FakeLastfm(fail=LastfmError("no")), FakeDeezer(), FakeLB())) == 1
+
+
+def test_the_paywall_is_an_error_not_an_empty_answer():
+    class Session:
+        def get(self, *a, **k):
+            r = requests.Response()
+            r.status_code, r._content = 403, b'{"error": 33, "message": "Pro Required"}'
+            return r
+    with pytest.raises(LastfmError):
+        LastfmClient(Session(), "key", 0).similar("Nova Vale")
 
 
 def test_older_evidence_keeps_its_source():
@@ -148,7 +209,7 @@ def test_older_evidence_keeps_its_source():
 
 def test_mentions_count_distinct_outlets_for_watchlist_and_candidates(conn, monkeypatch):
     monkeypatch.setattr(discovery, "_now", lambda: T0 + timedelta(days=1))
-    discovery.refresh(conn, FakeDeezer(), T0)
+    discovery.refresh(conn, None, FakeDeezer(), T0)
     art(conn, "Echo Bay Shares New Single Night Drive", source="feed-a")
     art(conn, "Echo Bay Announces Debut Album", source="feed-b", hours=1)
     art(conn, "Nova Vale Announces New Album Glass Hours", source="feed-a", hours=2)
@@ -172,7 +233,7 @@ def test_a_story_gets_its_artists_momentum(conn, monkeypatch):
 
 
 def test_an_artists_to_watch_idea_drafts_from_the_evidence(conn, monkeypatch):
-    discovery.refresh(conn, FakeDeezer(), NOW)
+    discovery.refresh(conn, None, FakeDeezer(), NOW)
     ids = [c["id"] for c in discovery.listing(conn)["candidates"]][:3]
     with pytest.raises(discovery.DiscoveryError):
         discovery.make_idea(conn, ids[:1])
@@ -195,7 +256,7 @@ def test_discover_api(tmp_path, monkeypatch):
     c = db.connect(path)
     watchlist.add(c, "Nova Vale", "core")
     c.execute("UPDATE artist_identities SET deezer_id=1")
-    discovery.refresh(c, FakeDeezer(), NOW)
+    discovery.refresh(c, None, FakeDeezer(), NOW)
     c.close()
     client = TestClient(api.app)
     got = client.get("/api/discover").json()

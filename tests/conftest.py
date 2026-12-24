@@ -14,6 +14,7 @@ def no_real_services(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "VENUE_CALENDARS", [])    # or fetch real venue sites
     monkeypatch.setattr(config, "NEWS_SOURCES", [])       # or real music-news feeds
     monkeypatch.setattr(config, "YOUTUBE_API_KEY", "")    # or the YouTube Data API (and its quota)
+    monkeypatch.setattr(config, "LAST_FM_API_KEY", "")
     monkeypatch.setattr(config, "DISCOVERY_ENABLED", False)  # or Deezer / ListenBrainz discovery (M7)
     monkeypatch.setattr(config, "YOUTUBE_SOURCES", [])
     monkeypatch.setattr(config, "WATCHLIST_IDS_PER_RUN", 0)  # or Deezer/MusicBrainz artist lookups

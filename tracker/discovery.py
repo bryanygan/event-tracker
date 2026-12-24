@@ -1,19 +1,20 @@
 """Artist discovery and momentum, step 7 (docs/agent-notes/music-roadmap.md M7). Experimental: shown as such.
 
 Candidates (artists you don't follow yet), rebuilt weekly from cached lookups:
-- Deezer's related artists of your most-played watchlist artists: a candidate list, not proof of anything;
+- similar artists of your most-played watchlist artists, from Last.fm and from Deezer;
+- Last.fm's top artists for your niche tags (config.DISCOVERY_TAGS): candidate lists, not proof of anything;
 - guests on your artists' releases ("Static (feat. Echo Bay)" in the catalogs, tracker/catalog.py).
 
-Daily snapshots (`artist_metrics`) for the watchlist and the candidates, a slice per news check: Deezer fans,
-ListenBrainz listens (supplementary), and outlets that mentioned them in the last 7 days (no API call).
+Daily snapshots (`artist_metrics`) for the watchlist and the candidates, a slice per news check: Deezer fans, Last.fm
+listeners, ListenBrainz listens (supplementary), and outlets that mentioned them in the last 7 days (no API call).
 
 Momentum is growth against the artist's own baseline, never audience size: a signal counts only with at least
 MOMENTUM_MIN_OBS observations spanning MOMENTUM_MIN_DAYS, from a base of at least MOMENTUM_MIN_BASE; an artist is a
 breakout candidate only when two signals agree (ListenBrainz never counts toward that). Nothing is called trending
 otherwise. Until a week of snapshots exists, momentum is "collecting" everywhere, by design.
 
-Nothing from listening history leaves the PC except the watchlist's Deezer ids, sent to Deezer for these lookups.
-Last.fm did this until 2026-12-01, when its API became Pro-only (decisions.md); its old evidence and numbers stay stored.
+Nothing from listening history leaves the PC except the watchlist's names (Last.fm) and Deezer ids (Deezer), sent for
+these lookups. Last.fm needs a Pro subscription (decisions.md); without a key, or if it lapses, Deezer carries on alone.
 """
 from __future__ import annotations
 
@@ -33,8 +34,9 @@ from .music import clean_title
 
 log = logging.getLogger(__name__)
 TZ = ZoneInfo(config.TIMEZONE)
-SIGNALS = [("deezer", "fans", "Deezer fans"), ("listenbrainz", "listens", "ListenBrainz listens")]
-COUNTED = {("deezer", "fans"), ("news", "mentions")}  # toward the two-signal rule
+SIGNALS = [("deezer", "fans", "Deezer fans"), ("lastfm", "listeners", "Last.fm listeners"),
+           ("listenbrainz", "listens", "ListenBrainz listens")]
+COUNTED = {("deezer", "fans"), ("lastfm", "listeners"), ("news", "mentions")}  # toward the two-signal rule
 ACTIONS = ("watch", "adjacent", "dismiss", "restore")
 
 
@@ -53,11 +55,13 @@ def _day(now: datetime) -> str:
 # ---------- cache ----------
 
 def cached(conn, key: str, fetch, max_age: timedelta, now: datetime):
-    """A stored lookup if it's fresh enough, else fetch() (stored only when it succeeds)."""
+    """A stored lookup if it's fresh enough, else fetch(). An empty answer isn't kept: it may be a source that's down."""
     row = conn.execute("SELECT body, fetched_at FROM api_cache WHERE key=?", (key,)).fetchone()
-    if row and datetime.fromisoformat(row["fetched_at"]) > now - max_age:
+    if row and datetime.fromisoformat(row["fetched_at"]) > now - max_age and json.loads(row["body"]):
         return json.loads(row["body"])
     body = fetch()
+    if not body:
+        return body
     conn.execute("INSERT OR REPLACE INTO api_cache (key, body, fetched_at) VALUES (?,?,?)",
                  (key, json.dumps(body), now.isoformat()))
     conn.commit()
@@ -98,71 +102,102 @@ def _seeds(conn, taste: listening.Taste) -> list:
     return sorted(rows, key=lambda r: (-taste.plays.get(r["key"], 0), r["name"]))[:config.DISCOVERY_SEEDS]
 
 
-def gather(conn, deezer, now: datetime) -> dict[str, dict]:
-    """Every candidate with its evidence. Artists already in the watchlist (any tier, muted too) are skipped."""
+def gather(conn, lastfm, deezer, now: datetime) -> tuple[dict[str, dict], list[str]]:
+    """(every candidate with its evidence, sources that didn't answer). Artists already in the watchlist (any tier,
+    muted too) are skipped. Last.fm and Deezer agree on only a third of what they find, so both are read, and an artist
+    both name for the same seed counts twice. One source failing leaves the other's; lastfm=None: no key, not asked."""
     known = {r["key"] for r in conn.execute("SELECT key FROM artist_identities")}
     found: dict[str, dict] = {}
     week = timedelta(days=config.DISCOVERY_REFRESH_DAYS)
-    answers: list[bool] = []
+    seeds, n = _seeds(conn, listening.load()), config.DISCOVERY_SIMILAR_PER_SEED
 
-    def add(name: str, evidence: dict, deezer_id: int | None = None):
+    def add(name: str, evidence: dict, deezer_id: int | None = None, url: str | None = None, mbid: str | None = None):
         key = listening.artist_key(name)
         if not key or key in known or credit_of(name, known):
             return
-        c = found.setdefault(key, {"key": key, "name": name, "evidence": [], "deezer_id": deezer_id})
-        c["deezer_id"] = c["deezer_id"] or deezer_id
+        c = found.setdefault(key, {"key": key, "name": name, "evidence": [], "deezer_id": None, "url": None, "mbid": None})
+        c["deezer_id"], c["url"], c["mbid"] = c["deezer_id"] or deezer_id, c["url"] or url, c["mbid"] or mbid
         c["evidence"].append(evidence)
 
-    for seed in _seeds(conn, listening.load()):
-        if not seed["deezer_id"]:
-            continue
-        got = cached(conn, f"deezer:related:{seed['deezer_id']}",
-                     lambda: deezer.related(seed["deezer_id"], config.DISCOVERY_SIMILAR_PER_SEED), week, now)
-        answers.append(bool(got))
-        for i, s in enumerate(got):  # Deezer gives an order, not a score: 1.0 for the closest, about half for the last
-            add(s["name"], {"kind": "similar", "of": seed["name"], "source": "Deezer",
-                            "weight": round(1 - i / (2 * config.DISCOVERY_SIMILAR_PER_SEED), 2)}, s["id"])
-    if len(answers) >= 5 and not any(answers):  # a source that closed answers "nothing" for everyone: keep the old list
-        raise ValueError("Deezer returned no related artists for anyone")
+    def read(source: str, lookups: list[tuple]) -> bool:
+        """lookups: (seed name, cache key, fetch). False when the source is down or has gone quiet."""
+        answers = 0
+        try:
+            for name, key, fetch in lookups:
+                got = cached(conn, key, fetch, week, now)
+                answers += bool(got)
+                for i, s in enumerate(got):  # by place, 1.0 down to about half: Deezer gives no score to compare
+                    add(s["name"], {"kind": "similar", "of": name, "source": source, "weight": round(1 - i / (2 * n), 2)},
+                        s.get("id"), s.get("url"), s.get("mbid"))
+        except (requests.RequestException, ValueError) as exc:
+            log.warning("Discovery: %s stopped answering: %s", source, exc)
+            return False
+        if len(lookups) >= 5 and not answers:  # nothing for anyone isn't an answer: that's how Last.fm's paywall looked
+            log.warning("Discovery: %s returned no similar artists for anyone", source)
+            return False
+        return True
+
+    down = []
+    if lastfm and not read("Last.fm", [(s["name"], f"lastfm:similar:{s['key']}", lambda s=s: lastfm.similar(s["name"], n))
+                                       for s in seeds]):
+        down.append("Last.fm")
+    if not read("Deezer", [(s["name"], f"deezer:related:{s['deezer_id']}", lambda s=s: deezer.related(s["deezer_id"], n))
+                           for s in seeds if s["deezer_id"]]):
+        down.append("Deezer")
+    if lastfm and "Last.fm" not in down:
+        try:
+            for tag in config.DISCOVERY_TAGS:
+                for t in cached(conn, f"lastfm:tag:{tag}", lambda: lastfm.tag_top(tag, config.DISCOVERY_TAG_ARTISTS), week, now):
+                    add(t["name"], {"kind": "tag", "of": tag, "detail": t["rank"], "weight": 0.3}, None, t["url"], t["mbid"])
+        except (requests.RequestException, ValueError) as exc:
+            log.warning("Discovery: Last.fm's tags stopped answering: %s", exc)
+            down.append("Last.fm")
+    if len(down) == (2 if lastfm else 1):  # keep the list there is and try again at the next check
+        raise ValueError(f"no similar artists: {' and '.join(down)} didn't answer")
     for r in conn.execute("""SELECT DISTINCT r.title, w.name FROM releases r JOIN artist_identities w ON w.id = r.artist_id
                              WHERE w.muted = 0 AND w.tier IN ('core', 'watch', 'adjacent', 'breakout')"""):
         song = clean_title(re.sub(r"\s*[\(\[][^)\]]*[\)\]]", "", FEAT.sub("", r["title"])))  # remixes are one song
         for g in guests(r["title"]):
             add(g, {"kind": "feature", "of": r["name"], "detail": song, "weight": 0.6})
-    return found
+    return found, down
 
 
 def evidence_score(evidence: list[dict]) -> float:
-    """More independent reasons beat one strong one: similar to several of your artists, a guest spot. (Tags only
-    in evidence from Last.fm's time.)"""
+    """More independent reasons beat one strong one: similar to several of your artists, a guest spot., a tag."""
     similar = sum(e["weight"] for e in evidence if e["kind"] == "similar")
     tags = len({e["of"] for e in evidence if e["kind"] == "tag"})
     features = len({(e["of"], e["detail"]) for e in evidence if e["kind"] == "feature"})
     return round(similar + 0.3 * tags + 0.6 * features, 2)
 
 
-def refresh(conn, deezer=None, now: datetime | None = None, force: bool = False) -> dict:
+def _lastfm():
+    from .fetchers.lastfm import LastfmClient
+    return LastfmClient() if config.LAST_FM_API_KEY else None
+
+
+def refresh(conn, lastfm=None, deezer=None, now: datetime | None = None, force: bool = False) -> dict:
     """Weekly: rebuild the candidate list. Your accepted and dismissed calls are kept."""
     from .fetchers.deezer import DeezerClient
     now = now or _now()
     last = _marker(conn, "discovery:refreshed")
     if not force and last and last > now - timedelta(days=config.DISCOVERY_REFRESH_DAYS):
         return {"refreshed": False}
-    found = gather(conn, deezer or DeezerClient(), now)
+    found, down = gather(conn, lastfm or _lastfm(), deezer or DeezerClient(), now)
     best = sorted(found.values(), key=lambda c: -evidence_score(c["evidence"]))[:config.DISCOVERY_MAX_CANDIDATES]
     new = 0
     for c in best:
         cur = conn.execute("""UPDATE artist_candidates SET evidence=?, last_seen=?,
-                                  deezer_id=COALESCE(deezer_id, ?) WHERE key=?""",
-                           (json.dumps(c["evidence"]), now.isoformat(), c["deezer_id"], c["key"]))
+                                  deezer_id=COALESCE(deezer_id, ?),
+                                  mbid=COALESCE(mbid, ?), lastfm_url=COALESCE(lastfm_url, ?) WHERE key=?""",
+                           (json.dumps(c["evidence"]), now.isoformat(), c["deezer_id"], c["mbid"], c["url"], c["key"]))
         if not cur.rowcount:
-            conn.execute("""INSERT INTO artist_candidates (key, name, evidence, deezer_id, first_seen, last_seen)
-                            VALUES (?,?,?,?,?,?)""", (c["key"], c["name"], json.dumps(c["evidence"]), c["deezer_id"],
-                                                      now.isoformat(), now.isoformat()))
+            conn.execute("""INSERT INTO artist_candidates (key, name, evidence, deezer_id, mbid, lastfm_url, first_seen, last_seen)
+                            VALUES (?,?,?,?,?,?,?,?)""", (c["key"], c["name"], json.dumps(c["evidence"]), c["deezer_id"],
+                                                          c["mbid"], c["url"], now.isoformat(), now.isoformat()))
             new += 1
-    _mark(conn, "discovery:refreshed", now, {"candidates": len(best), "new": new})
+    _mark(conn, "discovery:refreshed", now, {"candidates": len(best), "new": new, "down": down})
     conn.commit()
-    return {"refreshed": True, "candidates": len(best), "new": new}
+    return {"refreshed": True, "candidates": len(best), "new": new, "down": down}
 
 
 # ---------- daily snapshots ----------
@@ -185,23 +220,36 @@ def _put(conn, key: str, provider: str, metric: str, value, day: str) -> None:
                      "VALUES (?,?,?,?,?)", (key, provider, metric, int(value), day))
 
 
-def snapshot(conn, subject: dict, deezer, lb, day: str) -> None:
+def snapshot(conn, subject: dict, lastfm, deezer, lb, day: str) -> None:
+    info = None
+    if lastfm:
+        try:
+            info = lastfm.info(subject["name"])
+        except (requests.RequestException, ValueError) as exc:  # the other numbers don't depend on it
+            log.warning("Last.fm numbers: %s", exc)
+    if info:
+        _put(conn, subject["key"], "lastfm", "listeners", info["listeners"], day)
+        _put(conn, subject["key"], "lastfm", "playcount", info["playcount"], day)
+    mbid = subject["mbid"] or (info or {}).get("mbid")
     deezer_id = subject["deezer_id"]
     if subject["candidate"] is not None:
         if deezer_id is None and not _marker(conn, f"deezer:find:{subject['key']}"):
             found = deezer.find_artist(subject["name"])
             deezer_id = found["id"] if found else None
             _mark(conn, f"deezer:find:{subject['key']}", _now())
-        conn.execute("UPDATE artist_candidates SET deezer_id=COALESCE(deezer_id, ?) WHERE id=?", (deezer_id, subject["candidate"]))
-        if deezer_id and not _marker(conn, f"deezer:genre:{subject['key']}"):  # once: the genre is their only tag
+        tags = json.dumps((info or {}).get("tags") or [])
+        conn.execute("""UPDATE artist_candidates SET deezer_id=COALESCE(deezer_id, ?), mbid=COALESCE(mbid, ?),
+                            tags=CASE WHEN ? != '[]' THEN ? ELSE tags END, lastfm_url=COALESCE(lastfm_url, ?) WHERE id=?""",
+                     (deezer_id, mbid, tags, tags, (info or {}).get("url"), subject["candidate"]))
+        if deezer_id and tags == "[]" and not _marker(conn, f"deezer:genre:{subject['key']}"):  # once, for those without tags
             genre = deezer.artist_genre(deezer_id)
             if genre:
                 conn.execute("UPDATE artist_candidates SET tags=? WHERE id=? AND tags='[]'", (json.dumps([genre]), subject["candidate"]))
             _mark(conn, f"deezer:genre:{subject['key']}", _now())
     if deezer_id:
         _put(conn, subject["key"], "deezer", "fans", deezer.fans(deezer_id), day)
-    if subject["mbid"]:
-        got = lb.listens(subject["mbid"])
+    if mbid:
+        got = lb.listens(mbid)
         if got:
             _put(conn, subject["key"], "listenbrainz", "listens", got["listens"], day)
 
@@ -213,7 +261,7 @@ def snapshot_due(conn, now: datetime | None = None, limit: int | None = None, cl
     now = now or _now()
     day = _day(now)
     limit = config.METRICS_ARTISTS_PER_CHECK if limit is None else limit
-    deezer, lb = clients or (DeezerClient(), ListenBrainzClient())
+    lastfm, deezer, lb = clients or (_lastfm(), DeezerClient(), ListenBrainzClient())
     done = 0
     for s in _subjects(conn, now):
         if done >= limit:
@@ -221,7 +269,7 @@ def snapshot_due(conn, now: datetime | None = None, limit: int | None = None, cl
         if (conn.execute("SELECT body FROM api_cache WHERE key=?", (f"metrics:{s['key']}",)).fetchone() or {"body": "null"})["body"] == json.dumps(day):
             continue
         try:
-            snapshot(conn, s, deezer, lb, day)
+            snapshot(conn, s, lastfm, deezer, lb, day)
         except (requests.RequestException, ValueError) as exc:
             log.warning("Artist snapshots stopped after %d: %s", done, exc)
             break
@@ -366,7 +414,7 @@ def why_lines(evidence: list[dict], mom: dict | None = None) -> list[str]:
     lines = []
     similar = sorted({e["of"] for e in evidence if e["kind"] == "similar"})
     if similar:
-        source = next(e.get("source", "Last.fm") for e in evidence if e["kind"] == "similar")  # older evidence has none
+        source = " and ".join(sorted({e.get("source", "Last.fm") for e in evidence if e["kind"] == "similar"}))  # older: none
         lines.append(f"Similar to {', '.join(similar[:3])}{' and more' if len(similar) > 3 else ''} on {source}")
     for of, song in dict.fromkeys((e["of"], e["detail"]) for e in evidence if e["kind"] == "feature"):
         lines.append(f"Featured on {of}'s “{song}”")
@@ -398,8 +446,9 @@ def listing(conn, status: str = "new") -> dict:
                     "breakout": bool(mom and mom["two_signals"])})
     out.sort(key=lambda c: (not c["breakout"], -c["score"], c["name"]))
     last = _marker(conn, "discovery:refreshed")
+    mark = conn.execute("SELECT body FROM api_cache WHERE key='discovery:refreshed'").fetchone()
     return {"candidates": out, "refreshed_at": last.isoformat() if last else None,
-            "enabled": config.DISCOVERY_ENABLED, "rules": {
+            "down": (json.loads(mark["body"]) or {}).get("down", []) if mark else [], "enabled": config.DISCOVERY_ENABLED, "rules": {
                 "min_observations": config.MOMENTUM_MIN_OBS, "min_days": config.MOMENTUM_MIN_DAYS,
                 "growth_per_week": config.MOMENTUM_GROWTH_PER_WEEK, "min_mentions": config.MOMENTUM_MIN_MENTIONS}}
 

@@ -563,10 +563,18 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
   backtest are in decisions.md. API: GET/POST `/api/alerts/{id}/setlist`, POST `.../setlist/draft`.
 - Looked at with three real artists of different sizes and in the browser at desktop and phone width: lookups took 4-77 s.
 - Found on the way: Last.fm answers "Pro Required" to every method now, so discovery.py's related artists and tags get
-  nothing. Fixed the same day, below.
+  nothing. Fixed 2026-12-24, below.
 
-## 2026-12-23 — Discover moved from Last.fm to Deezer
+## 2026-12-24 — Batch chain finished; setlist predictor merged
 
-- `feature/deezer-discovery` (stacked on `feature/setlist-predictor`): related artists, genres and links from Deezer, no key.
-  `fetchers/lastfm.py` removed. Real run on a copy of the database: 150 candidates in 33 s, 108 new.
-- After deploying, run `discovery.refresh(conn, force=True)` once: the last (empty) refresh was 2026-12-19.
+- Batches 11 to 15: 498 videos, 0 import failures, $25.07 spent of $40. 22 new post matches. Batch 15 is incomplete (status.md).
+- `feature/setlist-predictor` fast-forwarded to `main`. Not deployed: the Mac was asleep on battery and SSH kept dropping.
+- `clip_batch` counts a 429 as an ordinary failure and carries on through every video. It should stop and say so, like the budget does.
+
+## 2026-12-24 — Deployed the predictor; Discover reads Last.fm and Deezer
+
+- PC on `main` with the setlist predictor. Gemini's 429 was Google's own monthly project spend cap (AI Studio), not ours; the user
+  raised it and batch 15's missing videos were redone.
+- The user bought Last.fm Pro after a Deezer-only version was built. `feature/deezer-discovery` now uses both (decisions.md). Real run
+  on a copy of the database: 150 candidates in 55 s, most named by both sources.
+- After deploying, run `discovery.refresh(conn, force=True)` once: the last refresh (2026-12-19) got nothing from Last.fm.
