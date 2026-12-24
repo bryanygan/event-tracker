@@ -29,7 +29,7 @@ The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 | Hook analytics, footage matches, research and recurring series | Live on `main`. New feeds populate at the next news check |
 | Setlist predictor on concert cards | Live on `main` |
 | Discover reads Last.fm and Deezer together | Live on `main` |
-| Setlist hopes use Last.fm play counts | Built on `feature/lastfm-hopes`, not merged yet |
+| Setlist hopes use Last.fm play counts | Live on `main` |
 | Post from Archive (concert footage) | Live on `main` |
 | Footage imported | ~1,380 videos from confirmed nights; about 600 more wait for disk space |
 | Song facts on clips | Live: release year / age, album, Grammys, biggest vs underrated, opened / closed the show, tour stats |

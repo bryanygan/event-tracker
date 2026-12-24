@@ -582,5 +582,5 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 ## 2026-12-24 — Setlist hopes from Last.fm play counts
 
 - `feature/lastfm-hopes`: one more call per artist (`artist.getTopTracks`, 1000 songs). Songs fans ask for now rank first more
-  often, since both signals agree. After deploying, delete `song_insights` rows of kind `live_catalog` once, or cached artists keep
-  ListenBrainz counts for up to 30 days.
+  often, since both signals agree. Merged and deployed the same day; the PC's `live_catalog` rows were
+  cleared so no artist keeps ListenBrainz counts from the cache.
