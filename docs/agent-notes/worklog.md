@@ -564,3 +564,9 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 - Looked at with three real artists of different sizes and in the browser at desktop and phone width: lookups took 4-77 s.
 - Found on the way: Last.fm answers "Pro Required" to every method now, so discovery.py's related artists and tags get
   nothing. Not fixed: needs the user to pay or a replacement source.
+
+## 2026-12-24 — Batch chain finished; setlist predictor merged
+
+- Batches 11 to 15: 498 videos, 0 import failures, $25.07 spent of $40. 22 new post matches. Batch 15 is incomplete (status.md).
+- `feature/setlist-predictor` fast-forwarded to `main`. Not deployed: the Mac was asleep on battery and SSH kept dropping.
+- `clip_batch` counts a 429 as an ordinary failure and carries on through every video. It should stop and say so, like the budget does.

@@ -20,19 +20,19 @@ The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 
 ---
 
-## Current state (2026-12-23)
+## Current state (2026-12-24)
 
 | Area | State |
 |---|---|
 | Event tracking, drafts, What to post, Recaps, Posters, Vinyl, Music news | Live on `main`, running twice a day |
 | Searchable ideas and eight video formats with script previews | Live on `main` |
 | Hook analytics, footage matches, research and recurring series | Live on `main`. New feeds populate at the next news check |
-| Setlist predictor on concert cards | Built on `feature/setlist-predictor`, not merged yet |
+| Setlist predictor on concert cards | On `main`, not on the PC yet |
 | Post from Archive (concert footage) | Live on `main` |
-| Footage imported | ~1,080 videos from confirmed nights; about 900 more (82 GB) queued in batches of 100 |
+| Footage imported | ~1,380 videos from confirmed nights; about 600 more wait for disk space |
 | Song facts on clips | Live: release year / age, album, Grammys, biggest vs underrated, opened / closed the show, tour stats |
-| Paid spend (footage analysis) | ~$21 of a $40 cap (about $1.70 per 100 videos) |
-| Next | Finish importing within the PC's free space; add storage for the rest |
+| Paid spend (footage analysis) | ~$25 of a $40 cap (about $1.70 per 100 videos) |
+| Next | Redo footage analysis for 21 videos and clip lines for 77 moments (Gemini refused calls), then add storage for the rest |
 
 Older footage waits for more disk space on the PC; everything else keeps working while it does.
 
@@ -447,7 +447,7 @@ The full reasoning, including what was tried and rejected, is in
 
 ## Not done yet
 
-- More storage on the PC for the rest of the footage (~700 mostly short clips wait for it)
+- More storage on the PC for the rest of the footage (~600 clips wait for it)
 - Merge Post from Archive into `main`
 - Ratings and notes for favourite shows
 - Stream counts on clip lines (no affordable source yet)
