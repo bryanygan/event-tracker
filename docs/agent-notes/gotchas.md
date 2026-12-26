@@ -353,3 +353,7 @@
 - MusicBrainz and setlist.fm can spell a title differently ("Paper Party" / "Paper Prty"). An exact match calls the song
   never played, so check for near spellings first.
 - setlist.fm marks a song an artist only features on as a "cover". Don't call it one.
+
+- **Scrubbing the number isn't scrubbing the fact** (2026-12-26): the public showcase removed play counts but kept "in your rotation" and
+  "Core watchlist artist", which still named the artists. The score parts that carry taste (`local`, `relevance`, `search`) are now
+  dropped whole, and the leak scan refuses those phrases.

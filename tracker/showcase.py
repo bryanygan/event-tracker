@@ -33,12 +33,18 @@ PRIVATE_KEYS = {"my_plays", "your_plays", "plays", "seen_live", "my_bucket", "ti
                 "note", "instructions", "trend_notes",
                 "month_cost_usd", "drafting", "publish", "edit_url", "error", "metrics_due",
                 "image_url",  # show posters and artist photos belong to their owners: not on the public site
+                "niche",  # an event in your genres, or by an artist you play
                 "your_notes", "clips"}  # archive (backstop: drop_archive removes archive items whole)
+# Score parts that say what you listen to, watch, marked or noted: "in your rotation", "Core watchlist artist"
+_PRIVATE_COMPONENTS = {"search", "local", "relevance"}
 # Play counts written into reason lines and titles ("in your rotation (412 plays)", ", 88 plays", "🎧 ")
 _SCRUB = [(re.compile(r"\s*\(\d[\d,]* plays?\)"), ""), (re.compile(r",\s*\d[\d,]* plays?\b"), ""),
-          (re.compile(r"🎧\s?\d*"), "")]
+          (re.compile(r"🎧\s?\d*"), ""), (re.compile(r"Tour by an artist you've seen live"), "Tour news"),
+          (re.compile(r"You've seen them live: what"), "What")]
 _LEAK_PATTERNS = [re.compile(r"\b\d[\d,]* plays?\b", re.I), re.compile(r"[A-Za-z]:\\\\?Users", re.I),
-                  re.compile(r"plays\.db", re.I)]
+                  re.compile(r"plays\.db", re.I),
+                  re.compile(r"your rotation\b|core watchlist|on your watch list|artist you've seen live|"
+                             r"\byou've seen them live:", re.I)]
 
 
 # .env settings that aren't secret and may legitimately show (the model name on the header)
@@ -86,13 +92,14 @@ def drop_archive(value, alert_ids: frozenset = frozenset()):
 
 
 def clean(value):
-    """A copy with the private keys removed and play counts scrubbed out of every string."""
+    """A copy with the private keys and score parts removed and play counts scrubbed out of every string."""
     if isinstance(value, dict):
-        # The trend text also appears verbatim in the search explanation and sometimes the top reasons.
-        if value.get("components") and value.get("trend_notes"):
-            private = {c["why"] for c in value["components"] if c.get("key") == "search"}
-            value = {**value, "components": [c for c in value["components"] if c.get("key") != "search"],
-                     "reasons": [r for r in value.get("reasons", []) if r not in private]}
+        # A private part's explanation is often repeated word for word in the top reasons.
+        if isinstance(value.get("components"), list):
+            parts = [c for c in value["components"] if isinstance(c, dict)]
+            private = {c.get("why") for c in parts if c.get("key") in _PRIVATE_COMPONENTS}
+            value = {**value, "components": [c for c in parts if c.get("key") not in _PRIVATE_COMPONENTS],
+                     "reasons": [r for r in value.get("reasons") or [] if r not in private]}
         return {k: clean(v) for k, v in value.items() if k not in PRIVATE_KEYS}
     if isinstance(value, list):
         return [clean(v) for v in value]
