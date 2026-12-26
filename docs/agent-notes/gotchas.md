@@ -366,3 +366,6 @@
   tour kept recommending a cancelled show. `retire_cancelled` handles the ones left behind.
 - `finish_run` commits. In an `except` block, roll back first or the half-written work is saved with it.
 - zsh doesn't split an unquoted variable into words: `pytest $OPTS` passes one argument, and pytest reports "no tests ran". Read the count.
+- **The same video twice in Photos is one file on the PC** (2026-12-26): sources are named by checksum, so deleting one video's file can take
+  another's. `clips.set_aside` checks for others first. A Photos edit is rendered again on each export, so its checksum changes: only
+  originals can be dropped and fetched back as the same file.

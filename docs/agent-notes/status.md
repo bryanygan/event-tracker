@@ -1,5 +1,12 @@
 # Status (as of 2026-12-26)
 
+## In progress: small-copy batches (2026-12-26)
+
+On `main`: `scripts/mac/batch.sh --light 60` imports, runs songs + Gemini, then deletes the PC's full-quality file
+(`clips.set_aside`); the preview stays, so cards work. Saving a clip from one puts it on a list; `batch.sh --fetch` brings those back
+from iCloud (`--fetch all` once there's storage). Aim: the last 598 videos before Gemini's price doubles on 2027-01-01. Merged
+2026-12-26 after a 5-video trial and a trial fetch (same file back, full-quality cut saved). The user runs the rest from Terminal.
+
 ## Merged and on the PC (2026-12-26)
 
 Full-screen feed, the whole-site review fixes, and the public showcase's privacy fix. The showcase no longer has stories, new releases,

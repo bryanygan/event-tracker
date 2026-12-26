@@ -518,6 +518,7 @@ export function Card({ card: initial, active, sound, setSound, onActive, say, re
       }
     } catch (err) {
       setSave(null)
+      if (c.full_quality === 'icloud') setCard({ ...c, full_quality: 'asked' })
       say({ text: `Couldn't save: ${(err as Error).message}. Your range and text are kept; try again.` })
     }
   }
@@ -699,6 +700,13 @@ export function Card({ card: initial, active, sound, setSound, onActive, say, re
           </div>
         )}
         {save?.stage === 'ready' && <p className="small">Ready: tap <strong>Save to Photos</strong>, then “Save Video”.</p>}
+        {c.full_quality !== 'here' && !save && (
+          <p className="small muted">
+            {c.full_quality === 'asked'
+              ? <>On the list to bring back from iCloud. Run <code>scripts/mac/batch.sh --fetch</code> in Terminal on your Mac, then save it.</>
+              : 'The full-quality video is in iCloud. Tap Save video to put it on the list to bring back.'}
+          </p>
+        )}
         <div className="clip-actions">
           {save?.stage === 'ready' && save.file
             ? <button className="primary" onClick={() => share(save.file!)}>Save to Photos</button>

@@ -610,3 +610,9 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 - Merged the feed, the site review fixes and the showcase fix, and deployed them. A security check on the merge found the showcase still
   gave listening away through `lane`, `feedback`, `coverage`, the seen-live points and wording. Checking the real export also found
   artist tags on news, a source per watchlist artist's channel, and stories and roundups made only of watchlist artists. All closed.
+
+## 2026-12-26 — Small-copy batches
+
+- The PC is short of space and Gemini's price doubles on 2027-01-01. Playbook's free plan was considered (100 GB or 300 files, 10 GB per
+  download session) and skipped: iCloud already has every video. All 598 waiting ones are marked as in iCloud.
+- Trial: 5 videos, 11 cents, 2.3 GB, about 30 minutes; one fetched back with the same checksum and cut in 11 s. Merged to `main`.

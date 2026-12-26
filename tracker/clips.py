@@ -241,6 +241,11 @@ def add(conn, uuid: str, path: Path | str, version: str = "original") -> dict:
     old = conn.execute("SELECT * FROM renditions WHERE uuid=? AND version=?", (uuid, version)).fetchone()
     if old and old["fingerprint"] == fp and resolve(old["source_path"]) and resolve(old["preview_path"]):
         return {"rendition_id": old["id"], "changed": False}
+    if old and old["fingerprint"] == fp and resolve(old["preview_path"]):  # set aside earlier, back from iCloud
+        _atomic(root() / old["source_path"], lambda tmp: shutil.copyfile(path, tmp))
+        conn.execute("UPDATE renditions SET keep_small=0, set_aside_at=NULL, wanted_at=NULL WHERE id=?", (old["id"],))
+        conn.commit()
+        return {"rendition_id": old["id"], "changed": False, "restored": True}
     # Slow work first, with no transaction open: copying, probing and encoding never hold the database.
     rel_source = f"sources/{fp[:20]}{path.suffix.lower() or '.mov'}"
     source = root() / rel_source
@@ -256,7 +261,8 @@ def add(conn, uuid: str, path: Path | str, version: str = "original") -> dict:
               int(info["has_audio"]), int(info["hdr"]))
     if old:
         conn.execute("""UPDATE renditions SET fingerprint=?, source_path=?, preview_path=?, poster_path=?,
-                        duration_ms=?, width=?, height=?, has_audio=?, hdr=? WHERE id=?""", (*values, old["id"]))
+                        duration_ms=?, width=?, height=?, has_audio=?, hdr=?, keep_small=0, set_aside_at=NULL,
+                        wanted_at=NULL WHERE id=?""", (*values, old["id"]))
         rid = old["id"]
     else:
         rid = conn.execute("""INSERT INTO renditions (fingerprint, source_path, preview_path, poster_path, duration_ms,
@@ -265,6 +271,61 @@ def add(conn, uuid: str, path: Path | str, version: str = "original") -> dict:
     _suggest_whole(conn, rid, fp, info["duration_ms"])
     conn.commit()
     return {"rendition_id": rid, "changed": True, **info}
+
+
+def _full_quality(conn, rendition_id: int) -> str:
+    """here; icloud (set aside: saving a new range needs batch.sh --fetch first); asked (on that list)."""
+    r = conn.execute("SELECT source_path, set_aside_at, wanted_at FROM renditions WHERE id=?", (rendition_id,)).fetchone()
+    if not r["set_aside_at"] or resolve(r["source_path"]):
+        return "here"
+    return "asked" if r["wanted_at"] else "icloud"
+
+
+def _playable(r) -> bool:
+    """Can a card show this one? Its preview is here, and so is the full file (or it's set aside on purpose)."""
+    return bool(resolve(r["preview_path"]) and (r["set_aside_at"] or resolve(r["source_path"])))
+
+
+def set_aside(conn) -> dict:
+    """Delete the full-quality file of each video marked keep_small that's completely processed; the preview stays,
+    so its card works, and iCloud keeps the video itself. One is left whole while anything still needs the file:
+    no usable preview, no Gemini answer, no song check, not known to be in iCloud, gone from Photos, or you want it."""
+    from . import analysis, gemini
+    out = {"set_aside": 0, "freed_gb": 0.0, "waiting": 0, "why": {}}
+    freed = 0
+    for r in conn.execute("""SELECT r.*, m.cloud_only, m.removed FROM renditions r JOIN media m ON m.uuid = r.uuid
+                             WHERE r.keep_small=1 AND r.set_aside_at IS NULL ORDER BY r.id""").fetchall():
+        source, preview = resolve(r["source_path"]), resolve(r["preview_path"])
+        # the same video twice in Photos is one file here: it goes only when every one of them can let it go
+        twins = conn.execute("SELECT id, keep_small, set_aside_at FROM renditions WHERE source_path=? AND id != ?",
+                             (r["source_path"], r["id"])).fetchall()
+        analysed = conn.execute("""SELECT 1 FROM analyses WHERE rendition_id=? AND fingerprint=? AND provider=?
+                                   AND version=? AND status='ready'""",
+                                (r["id"], r["fingerprint"], analysis.GEMINI, gemini.PROMPT_VERSION)).fetchone()
+        heard = not r["has_audio"] or conn.execute("SELECT 1 FROM clip_songs WHERE rendition_id=? AND fingerprint=?",
+                                                   (r["id"], r["fingerprint"])).fetchone()
+        why = ("your Photos edit" if r["version"] != "original"  # rendered again each time: never the same file twice
+               else "not known to be in iCloud" if not r["cloud_only"] or r["removed"] else "you want it" if r["wanted_at"]
+               else "no Gemini answer yet" if not analysed else "song not checked yet" if not heard
+               else "an identical video needs the file" if any(not t["keep_small"] for t in twins) else None)
+        if why is None:
+            try:
+                ok = preview and abs(probe(preview)["duration_ms"] - r["duration_ms"]) < 1000
+            except MediaError:
+                ok = False
+            why = None if ok else "its preview is missing or cut short"
+        if why:
+            out["waiting"] += 1
+            out["why"][why] = out["why"].get(why, 0) + 1
+            continue
+        conn.execute("UPDATE renditions SET set_aside_at=? WHERE id=?", (now_iso(), r["id"]))
+        conn.commit()  # first the record, then the file: a crash between them leaves an extra file, not a lost clip
+        if source and all(t["set_aside_at"] for t in twins):
+            freed += source.stat().st_size
+            source.unlink()
+        out["set_aside"] += 1
+    out["freed_gb"] = round(freed / 1e9, 2)
+    return out
 
 
 def _suggest_whole(conn, rid: int, fp: str, duration_ms: int) -> None:
@@ -277,9 +338,10 @@ def _suggest_whole(conn, rid: int, fp: str, duration_ms: int) -> None:
                   "Not analyzed yet: starts at the beginning, set the range yourself", now_iso()))
 
 
-def import_folder(conn, folder: Path | str) -> dict:
+def import_folder(conn, folder: Path | str, light: bool = False) -> dict:
     """A batch from the Mac (scripts/mac/export_clips.py): manifest.json lists each file with its uuid, version and
-    sha256. A file that's missing or doesn't match its checksum is skipped (re-send it), the rest go in."""
+    sha256. A file that's missing or doesn't match its checksum is skipped (re-send it), the rest go in.
+    light: mark them to keep only the small copy once processed (set_aside), and don't pre-cut full-quality clips."""
     folder = Path(folder)
     body = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     done, failed = [], []
@@ -291,7 +353,11 @@ def import_folder(conn, folder: Path | str) -> dict:
                 raise MediaError("file missing")
             if item.get("sha256") and fingerprint(path) != item["sha256"]:
                 raise MediaError("checksum doesn't match (interrupted copy?)")
-            done.append(add(conn, item["uuid"], path, item.get("version", "original")) | {"uuid": item["uuid"]})
+            res = add(conn, item["uuid"], path, item.get("version", "original"))
+            if light and (res["changed"] or res.get("restored")):
+                conn.execute("UPDATE renditions SET keep_small=1 WHERE id=?", (res["rendition_id"],))
+                conn.commit()
+            done.append(res | {"uuid": item["uuid"]})
         except (MediaError, LookupError, ValueError) as exc:
             failed.append({"uuid": item.get("uuid"), "file": name, "error": str(exc)})
     added = [d for d in done if d["changed"]]
@@ -300,8 +366,9 @@ def import_folder(conn, folder: Path | str) -> dict:
     analysed = analysis.run_long(conn, rendition_ids=ids)
     from . import songid  # Shazam, then ACRCloud for its misses (needs the analysed moments to aim at)
     songs = songid.identify_new(conn, ids)
-    precut = prerender(conn, ids) if config.ARCHIVE_PRERENDER else 0
-    return {"added": added, "unchanged": sum(1 for d in done if not d["changed"]), "failed": failed,
+    precut = prerender(conn, ids) if config.ARCHIVE_PRERENDER and not light else 0
+    return {"added": added, "unchanged": sum(1 for d in done if not d["changed"]),
+            "restored": sum(1 for d in done if d.get("restored")), "failed": failed,
             "analysed": analysed, "songs": songs, "pre_cut": precut}
 
 
@@ -418,7 +485,7 @@ def _candidates(conn, today: date) -> list[dict]:
     """Every current moment of every ready, active video, with what the picker needs."""
     rows = [dict(r) for r in conn.execute(
         """SELECT mo.*, r.uuid, r.version, r.duration_ms, r.poster_path, r.preview_path, r.source_path, r.hdr,
-                  me.favorite, me.edited, me.duplicate_of, me.show_id, me.cloud_only, me.duration AS media_duration
+                  r.set_aside_at, me.favorite, me.edited, me.duplicate_of, me.show_id, me.cloud_only, me.duration AS media_duration
            FROM moments mo JOIN renditions r ON r.id = mo.rendition_id AND r.fingerprint = mo.fingerprint
            JOIN media me ON me.uuid = r.uuid
            WHERE me.removed = 0 AND me.kind = 'video'""")]
@@ -506,7 +573,7 @@ def for_artists(conn, names: list[str], limit: int = 4) -> list[dict]:
             facts = _clip_facts(conn, uuid)
             people = [facts.get("artist"), *facts.get("with", [])]
             matched[uuid] = next((p for p in people if p and listening.artist_key(p) in keys), None)
-        if not matched[uuid] or not resolve(row["preview_path"]) or not resolve(row["source_path"]):
+        if not matched[uuid] or not _playable(row):
             continue
         groups.add(row["group"])
         pool.append(row)
@@ -640,6 +707,7 @@ def _card(conn, moment_id: int) -> dict | None:
         "song": song and {k: song.get(k) for k in ("title", "artist", "act", "on_setlist", "status", "provider", "relation")},
         "setlist": songid.setlist_for(conn, r["uuid"]) if f.get("bill") else [],  # suggestions when you type one
         "hdr": bool(r["hdr"]), "has_audio": bool(r["has_audio"]),
+        "full_quality": _full_quality(conn, r["rendition_id"]),
         "alternatives": others_r,
         "other_moments": others,
         **state,
@@ -794,7 +862,7 @@ def feed(conn, view: str = "all") -> dict:
     settled = {g for _, g in skipped.values()} | {g for _, g in _decided(conn, "posted").values()}
     groups: dict[str, list[dict]] = {}
     for r in _candidates(conn, _today()):
-        if r["group"] not in settled and resolve(r["preview_path"]) and resolve(r["source_path"]):
+        if r["group"] not in settled and _playable(r):
             groups.setdefault(r["group"], []).append(r)
     fresh, seen = [], []
     for group, rows in groups.items():
@@ -1071,6 +1139,11 @@ def export(conn, moment_id: int, start_ms: int | None = None, end_ms: int | None
                         (rend["id"], s, e)).fetchone()
     if done is None or resolve(done["path"]) is None:
         source = resolve(rend["source_path"])
+        if source is None and rend["set_aside_at"]:
+            conn.execute("UPDATE renditions SET wanted_at=COALESCE(wanted_at, ?) WHERE id=?", (now_iso(), rend["id"]))
+            conn.commit()
+            raise MediaError("the full-quality video is in iCloud. It's on the list to bring back: run "
+                             "scripts/mac/batch.sh --fetch in Terminal on the Mac, then save it again")
         if source is None:
             raise MediaError("the full-quality file isn't on this PC: export it from the Mac again")
         rel = f"exports/{rend['fingerprint'][:20]}_{s}_{e}.mp4"

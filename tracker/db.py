@@ -816,6 +816,9 @@ _ADDED_COLUMNS = {
     "stories": {"origin": "TEXT NOT NULL DEFAULT 'news'"},
     "show_acts": {"role": "TEXT"},  # archive.py: headliner / opener / guest
     "media": {"act_artist": "TEXT"},  # clips.py: your per-clip "which act is this?"
+    # clips.set_aside: keep_small = drop the full-quality file once it's processed; set_aside_at = dropped (iCloud has
+    # it); wanted_at = you tried to save it, so batch.sh --fetch brings it back
+    "renditions": {"keep_small": "INTEGER NOT NULL DEFAULT 0", "set_aside_at": "TEXT", "wanted_at": "TEXT"},
     "clip_songs": {"relation": "TEXT"},  # a song by someone else: cover / feature / guest (songid.set_song)
     # M8: an artist's own channel (artist_id = whose), and where a source came from (config, or musicbrainz links)
     "news_sources": {"artist_id": "INTEGER", "origin": "TEXT NOT NULL DEFAULT 'config'"},

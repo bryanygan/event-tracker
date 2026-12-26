@@ -155,3 +155,107 @@ def test_a_batch_waits_out_another_writer(tmp_path):
     conn.execute("INSERT INTO waited VALUES (1)")  # blocked until the other writer let go, not "database is locked"
     conn.commit()
     assert clip_batch.LOCK_WAIT_SECONDS >= 300
+
+
+@pytest.fixture
+def processed(monkeypatch):
+    """Gemini and Shazam stand-ins: every video gets one moment and a song check. Returns the renditions to fail."""
+    from tracker import analysis, clip_writer, gemini, songid
+    failing = set()
+
+    def analyse(preview):
+        if failing:
+            raise gemini.GeminiError("quota")
+        return {"schema_version": 1, "summary": "s", "rejection_reason": None, "moments": [
+            {"start_ms": 1000, "end_ms": 5000, "uses": ["standalone"], "tags": [], "evidence": "e", "reason": "r",
+             "quality": {"moment": 9}, "issues": []}]}, 0.01, None
+
+    def identify(conn, ids):
+        for i in ids:
+            conn.execute("""INSERT OR IGNORE INTO clip_songs (rendition_id, fingerprint, status, provider, checked_at)
+                            SELECT id, fingerprint, 'none', 'shazam', 'x' FROM renditions WHERE id=?""", (i,))
+        return {}
+
+    monkeypatch.setattr(gemini, "key", lambda: "k")
+    monkeypatch.setattr(gemini, "analyse", analyse)
+    monkeypatch.setattr(songid, "identify_new", identify)
+    monkeypatch.setattr(clip_writer, "write", lambda conn, mid: {"cached": True})
+    assert analysis.GEMINI == "gemini"
+    return failing
+
+
+def test_a_light_batch_keeps_small_copies_and_a_fetch_brings_the_full_file_back(conn, tmp_path, processed):
+    archive.ingest(conn, [item("a", "2024-05-01T21:30:00-04:00", 6)])
+    archive.confirm(conn, 1, artists=["Velvet Static"], venue="Union Transfer")
+    folder = batch(tmp_path, ["a"])
+    original, manifest = (folder / "a_original.mov").read_bytes(), (folder / "manifest.json").read_text()
+    out = clip_batch.run(conn, folder, say=lambda _: None, light=True)
+    assert out["light"]["set_aside"] == 1 and out["light"]["waiting"] == 0 and not folder.exists()
+    r = conn.execute("SELECT * FROM renditions").fetchone()
+    source = clips.root() / r["source_path"]
+    assert not source.exists() and clips.resolve(r["preview_path"]) and clips.resolve(r["poster_path"])
+
+    # still a card in the feed, with its moment; saving asks for the full file instead of failing for good
+    [mid] = clips.feed(conn)["ids"]
+    [card] = clips.feed_cards(conn, [mid])
+    assert card["full_quality"] == "icloud" and card["start_ms"] == 1000
+    assert clip_batch.pick(conn)[0] == [] and clip_batch.wanted(conn)[0] == []
+    with pytest.raises(clips.MediaError, match="batch.sh --fetch"):
+        clips.export(conn, mid)
+    assert clips.feed_cards(conn, [mid])[0]["full_quality"] == "asked"
+    assert [w["uuid"] for w in clip_batch.wanted(conn)[0]] == ["a"]
+
+    # the same file comes back from the Mac: same card, nothing analysed again, and it stays
+    folder.mkdir(parents=True)
+    (folder / "a_original.mov").write_bytes(original)
+    (folder / "manifest.json").write_text(manifest)
+    out = clip_batch.run(conn, folder, say=lambda _: None)
+    assert out["restored"] == 1 and out["gemini"]["cached"] == 1 and out["gemini"]["analysed"] == 0
+    assert source.read_bytes() == original and clip_batch.wanted(conn, everything=True)[0] == []
+    assert clips.feed(conn)["ids"] == [mid] and clips.feed_cards(conn, [mid])[0]["full_quality"] == "here"
+    assert clips.export(conn, mid)["bytes"] > 0
+    assert clips.set_aside(conn)["set_aside"] == 0 and source.exists()
+
+
+def test_a_video_gemini_has_not_answered_for_keeps_its_full_file_and_is_tried_next_time(conn, tmp_path, processed):
+    archive.ingest(conn, [item("a", "2024-05-01T21:30:00-04:00", 6), item("b", "2024-05-01T21:40:00-04:00", 6)])
+    processed.add("all")
+    out = clip_batch.run(conn, batch(tmp_path, ["a"]), say=lambda _: None, light=True)
+    assert out["light"]["set_aside"] == 0 and out["light"]["why"] == {"no Gemini answer yet": 1}
+    assert clips.resolve(conn.execute("SELECT source_path FROM renditions").fetchone()[0])
+    processed.clear()
+    out = clip_batch.run(conn, batch(tmp_path, ["b"]), say=lambda _: None, light=True)
+    assert out["light"]["set_aside"] == 2 and out["gemini"]["analysed"] == 2  # (a and b are the same video twice)
+    assert not list((clips.root() / "sources").iterdir())
+
+
+@pytest.mark.parametrize("change, why", [
+    ("UPDATE media SET cloud_only=0", "not known to be in iCloud"),
+    ("UPDATE media SET removed=1", "not known to be in iCloud"),
+    ("UPDATE renditions SET version='edited'", "your Photos edit"),
+    ("UPDATE renditions SET preview_path='previews/none.mp4'", "its preview is missing or cut short"),
+    ("DELETE FROM clip_songs", "song not checked yet")])
+def test_the_only_good_copy_is_never_deleted(conn, tmp_path, processed, change, why):
+    archive.ingest(conn, [item("a", "2024-05-01T21:30:00-04:00", 6)])
+    clip_batch.run(conn, batch(tmp_path, ["a"]), say=lambda _: None)  # a normal batch: whole, and never set aside
+    assert clips.set_aside(conn)["waiting"] == 0
+    conn.execute("UPDATE renditions SET keep_small=1")
+    conn.execute(change)
+    assert clips.set_aside(conn)["why"] == {why: 1}
+    assert clips.resolve(conn.execute("SELECT source_path FROM renditions").fetchone()[0])
+
+
+def test_pick_takes_only_what_fits(conn):
+    archive.ingest(conn, [{**item(u, f"2024-05-01T21:{i}0:00-04:00", 60 - i), "bytes": b}
+                          for i, (u, b) in enumerate([("big", 9e9), ("mid", 3e9), ("small", 1e9)])])
+    archive.confirm(conn, 1, artists=["Velvet Static"], venue="Union Transfer")
+    assert [r["uuid"] for r in clip_batch.pick(conn, 10, max_gb=5)[0]] == ["mid", "small"]
+    assert len(clip_batch.pick(conn, 10)[0]) == 3
+
+
+def test_an_identical_video_you_keep_whole_protects_the_shared_file(conn, tmp_path, processed):
+    archive.ingest(conn, [item("a", "2024-05-01T21:30:00-04:00", 6), item("b", "2024-05-01T21:40:00-04:00", 6)])
+    clip_batch.run(conn, batch(tmp_path, ["a"]), say=lambda _: None)
+    out = clip_batch.run(conn, batch(tmp_path, ["b"]), say=lambda _: None, light=True)
+    assert out["light"]["why"] == {"an identical video needs the file": 1}
+    assert clips.resolve(conn.execute("SELECT source_path FROM renditions").fetchone()[0])

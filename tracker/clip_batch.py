@@ -29,10 +29,11 @@ log = logging.getLogger(__name__)
 LOCK_WAIT_SECONDS = 600  # the daily pipeline can hold the database for minutes; a batch waits instead of failing
 
 
-def pick(conn, n: int = 100) -> tuple[list[dict], dict]:
+def pick(conn, n: int = 100, max_gb: float | None = None) -> tuple[list[dict], dict]:
     """The next videos worth importing: on confirmed nights, not imported yet, not an exact copy of another (a trim
     is kept: it's its own edit). Your own cuts go first (edited in Photos, or a saved trim: the My edits tab), then
-    favorites and the longest, taking turns across nights so one show doesn't fill the batch. Returns (picked, summary)."""
+    favorites and the longest, taking turns across nights so one show doesn't fill the batch. max_gb: leave out what doesn't fit in
+    that much (a later, emptier turn gets it). Returns (picked, summary)."""
     rows = conn.execute("""
         SELECT m.uuid, m.duration, m.favorite, m.edited, m.duplicate_of, m.bytes, s.id AS show_id, s.show_date
         FROM media m JOIN shows s ON s.id = m.show_id AND s.status = 'confirmed'
@@ -42,6 +43,7 @@ def pick(conn, n: int = 100) -> tuple[list[dict], dict]:
     rows = [r for r in rows if not (r["duplicate_of"] and abs((length.get(r["duplicate_of"]) or 0) - r["duration"])
                                     < config.ARCHIVE_EXACT_COPY_SECONDS)]
     picked: list[dict] = []
+    room_left = float("inf") if max_gb is None else max_gb * 1e9
     for cuts in (True, False):
         by_show = defaultdict(list)
         for r in sorted(rows, key=lambda r: (-r["favorite"], -r["duration"])):
@@ -51,11 +53,38 @@ def pick(conn, n: int = 100) -> tuple[list[dict], dict]:
         while len(picked) < n and any(by_show.values()):
             for s in order:
                 if by_show[s] and len(picked) < n:
-                    picked.append(by_show[s].pop(0))
+                    r = by_show[s].pop(0)
+                    if (r["bytes"] or 0) <= room_left:
+                        room_left -= r["bytes"] or 0
+                        picked.append(r)
     summary = {"picked": len(picked), "available": len(rows), "nights": len({r["show_id"] for r in picked}),
                "favorites": sum(r["favorite"] for r in picked), "edited": sum(bool(r["edited"] or r["duplicate_of"]) for r in picked),
                "minutes": round(sum(r["duration"] for r in picked) / 60), "gb": round(sum(r["bytes"] or 0 for r in picked) / 1e9, 1)}
     return picked, summary
+
+
+def wanted(conn, everything: bool = False, max_gb: float | None = None) -> tuple[list[dict], dict]:
+    """Set-aside videos to bring back in full from iCloud: the ones you tried to save, oldest ask first, or
+    (everything) all of them, for when the PC has the room."""
+    rows = conn.execute(f"""
+        SELECT m.uuid, m.duration, m.favorite, m.edited, m.bytes, s.show_date, MIN(r.wanted_at) AS asked
+        FROM renditions r JOIN media m ON m.uuid = r.uuid LEFT JOIN shows s ON s.id = m.show_id
+        WHERE r.set_aside_at IS NOT NULL {"" if everything else "AND r.wanted_at IS NOT NULL"}
+        GROUP BY m.uuid ORDER BY asked IS NULL, asked, m.uuid""").fetchall()
+    picked, left = [], float("inf") if max_gb is None else max_gb * 1e9
+    for r in rows:
+        if (r["bytes"] or 0) <= left:
+            left -= r["bytes"] or 0
+            picked.append(dict(r))
+    return picked, {"picked": len(picked), "available": len(rows), "gb": round(sum(r["bytes"] or 0 for r in picked) / 1e9, 1)}
+
+
+def _unfinished(conn) -> list[int]:
+    """Small-copy videos from earlier batches that Gemini hasn't answered for: tried again with the next batch."""
+    return [r["id"] for r in conn.execute("""
+        SELECT r.id FROM renditions r WHERE r.keep_small=1 AND r.set_aside_at IS NULL AND NOT EXISTS (
+            SELECT 1 FROM analyses a WHERE a.rendition_id=r.id AND a.fingerprint=r.fingerprint AND a.provider=?
+            AND a.version=? AND a.status='ready') ORDER BY r.id""", (analysis.GEMINI, gemini.PROMPT_VERSION))]
 
 
 def _items(folder: Path) -> list[dict]:
@@ -142,15 +171,22 @@ def room(conn, folder: Path, say=print) -> None:
                      f"{config.ARCHIVE_FREE_MARGIN_GB:.0f} GB margin), there's {free / 1e9:.1f} GB")
 
 
-def run(conn, folder: Path | str, say=print) -> dict:
+def run(conn, folder: Path | str, say=print, light: bool = False) -> dict:
+    """light: keep only each video's small copy once everything has been read from it (clips.set_aside)."""
     folder = Path(folder)
     room(conn, folder, say)
     say("importing (song ID included)...")
-    imp = clips.import_folder(conn, folder)
+    imp = clips.import_folder(conn, folder, light=light)
     say(f"imported: {len(imp['added'])} new, {imp['unchanged']} already in, {len(imp['failed'])} failed;"
         f" songs {json.dumps(imp['songs'])}")
     ids = rendition_ids(conn, folder)
-    result = {"added": len(imp["added"]), "unchanged": imp["unchanged"], "failed": imp["failed"], "songs": imp["songs"]}
+    if light:
+        from . import songid
+        left = [i for i in _unfinished(conn) if i not in ids]
+        songid.identify_new(conn, left)
+        ids += left
+    result = {"added": len(imp["added"]), "unchanged": imp["unchanged"], "restored": imp["restored"],
+              "failed": imp["failed"], "songs": imp["songs"]}
     if gemini.key():
         say(f"Gemini moments for {len(ids)} videos...")
         result["gemini"] = analysis.run_many(conn, ids, analysis.GEMINI)
@@ -177,13 +213,16 @@ def run(conn, folder: Path | str, say=print) -> dict:
     result["exports"] = clips.prune_exports(conn)  # cached cuts of moments a later analysis replaced
     say(f"freed {result['prune']['freed_gb']} GB from the batch folder and {result['exports']['freed_gb']} GB of old cuts"
         + (f"; kept {len(result['prune']['kept'])} file(s) not safely imported" if result["prune"]["kept"] else ""))
+    if light:  # after prune, which compares the batch's copy with the full file
+        result["light"] = clips.set_aside(conn)
+        say(f"small copies: {json.dumps(result['light'])}")
     return result
 
 
-def start(folder: Path) -> int:
+def start(folder: Path, light: bool = False) -> int:
     """`run` in its own process, outside this console and (where Windows allows) outside the SSH session's job, so
     a dropped connection doesn't stop it. Returns its pid; progress is in the batch's log."""
-    cmd = [sys.executable, "-m", "tracker.clip_batch", "run", str(folder)]
+    cmd = [sys.executable, "-m", "tracker.clip_batch", "run", str(folder), *(["--light"] if light else [])]
     kw = dict(cwd=Path(__file__).resolve().parents[1], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
               stderr=subprocess.DEVNULL, close_fds=True)
     if os.name != "nt":
@@ -200,9 +239,16 @@ def main(argv=None) -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("pick", help="print the next videos to export, one uuid per line (summary on stderr)")
     p.add_argument("n", type=int, nargs="?", default=100)
+    p.add_argument("--max-gb", type=float, help="leave out what doesn't fit in this much")
+    p = sub.add_parser("wanted", help="print set-aside videos to bring back in full, like pick")
+    p.add_argument("--all", action="store_true", help="every set-aside video, not just the ones you tried to save")
+    p.add_argument("--max-gb", type=float)
     for name, what in (("run", "import a batch folder and finish it"), ("prune", "only delete safely imported copies"),
                        ("start", "run, detached (keeps going if the SSH session that started it drops)")):
-        sub.add_parser(name, help=what).add_argument("folder")
+        p = sub.add_parser(name, help=what)
+        p.add_argument("folder")
+        if name != "prune":
+            p.add_argument("--light", action="store_true", help="keep only the small copies once processed")
     p = sub.add_parser("tidy", help="delete cached cuts of moments no card shows any more (re-cut on demand)")
     p.add_argument("--keep-days", type=float, default=2, help="keep cuts made this recently (default 2)")
     args = ap.parse_args(argv)
@@ -210,9 +256,9 @@ def main(argv=None) -> None:
         with closing(db.connect()) as conn:
             print(json.dumps(clips.prune_exports(conn, args.keep_days)))
         return
-    if args.cmd == "pick":
+    if args.cmd in ("pick", "wanted"):
         with closing(db.connect()) as conn:
-            picked, summary = pick(conn, args.n)
+            picked, summary = pick(conn, args.n, args.max_gb) if args.cmd == "pick" else wanted(conn, args.all, args.max_gb)
         print(json.dumps(summary), file=sys.stderr)
         for r in picked:
             tags = " ".join(t for t, on in (("favorite", r["favorite"]), ("edited", r["edited"])) if on)
@@ -235,11 +281,11 @@ def main(argv=None) -> None:
         sys.exit(1)
     if args.cmd == "start":
         logfile.write_text("", encoding="utf-8")  # a fresh log: whoever watches it waits for this run's last line
-        print("started", start(folder))
+        print("started", start(folder, args.light))
         return
     try:
         with closing(db.connect(timeout=LOCK_WAIT_SECONDS)) as conn:
-            result = run(conn, folder, say) if args.cmd == "run" else {"prune": prune(conn, folder)}
+            result = run(conn, folder, say, args.light) if args.cmd == "run" else {"prune": prune(conn, folder)}
         say("DONE " + json.dumps(result))
     except Exception as exc:  # the Mac is watching the log: say why, then fail
         log.error(traceback.format_exc())

@@ -510,6 +510,7 @@ export type ClipCard = {
            artist_source?: 'you' | 'split' | 'only act'; song?: string
            song_artist?: string; song_relation?: SongRelation; with?: string[]; guests?: string[] }
   hdr: boolean; has_audio: boolean
+  full_quality: 'here' | 'icloud' | 'asked'  // icloud: the PC kept only the small copy; asked: on the list to bring back
   alternatives: { id: number; uuid: string; version: string; duration_ms: number }[]
   other_moments: { id: number; start_ms: number; end_ms: number; reason: string | null }[]
   song: { title: string; artist: string | null; act: string | null; on_setlist: number

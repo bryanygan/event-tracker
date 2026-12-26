@@ -3,6 +3,7 @@
 #
 #   scripts/mac/send_to_pc.sh data/archive/incoming/batch3           # videos: tracker.clip_batch (import, Gemini,
 #                                                                    # lines, pre-cuts, frees the PC's batch copy)
+#   scripts/mac/send_to_pc.sh data/archive/incoming/batch3 light     # same, then the PC keeps only the small copies
 #   scripts/mac/send_to_pc.sh data/archive/incoming/batch3 import    # videos: just tracker.clips import
 #   scripts/mac/send_to_pc.sh data/archive/incoming/thumbs1 thumbs   # preview images: tracker.clips thumbs
 #
@@ -16,8 +17,9 @@
 # PC_DIR overrides where the project lives on the PC.
 set -euo pipefail
 
-folder=${1:?usage: send_to_pc.sh <folder> [run|import|thumbs]}
+folder=${1:?usage: send_to_pc.sh <folder> [run|light|import|thumbs]}
 kind=${2:-run}
+light=""; [[ $kind == light ]] && { kind=run; light=" --light"; }
 [[ -f "$folder/manifest.json" ]] || { echo "no manifest.json in $folder"; exit 1; }
 PC_DIR=${PC_DIR:-C:/Users/Admin/Documents/events-tracker}
 TS=/Applications/Tailscale.app/Contents/MacOS/Tailscale; [[ -x $TS ]] || TS=$(command -v tailscale)
@@ -70,7 +72,7 @@ if [[ $kind != run ]]; then
   exit
 fi
 echo "starting the batch on the PC (import, song ID, Gemini, lines); this can take an hour or more..."
-ssh "${SSH_OPTS[@]}" minipc "$pc -m tracker.clip_batch start data\\archive\\incoming\\$name"
+ssh "${SSH_OPTS[@]}" minipc "$pc -m tracker.clip_batch start data\\archive\\incoming\\$name$light"
 shown=0
 while true; do
   sleep 30
