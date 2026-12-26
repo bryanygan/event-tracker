@@ -1,6 +1,9 @@
 import json
+from datetime import date, timedelta
 
-from tracker import config, db, music, showcase
+from tracker import config, db, detectors, listening, music, showcase, store
+from tracker.fetchers import ticketmaster as tm
+from tests.factory import tm_event
 
 
 def test_clean_drops_private_keys_and_scrubs_play_counts():
@@ -118,3 +121,48 @@ def test_exported_news_never_names_the_watchlist(tmp_path, monkeypatch):
     text = "".join(f.read_text(encoding="utf-8") for f in (site / "data").glob("*.json"))
     assert "Nova Vale" not in text and "A headline" in text
     assert json.loads((site / "data" / "stories.json").read_text(encoding="utf-8")) == []
+
+
+def test_export_is_the_same_whoever_is_listening(tmp_path, monkeypatch):
+    """Two copies of the same data, one owned by a fan of a small act: scores, order and ideas must match."""
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "index.html").write_text("<html></html>", encoding="utf-8")
+    monkeypatch.setattr(showcase.publish, "STATIC_BUILD", build)
+    soon = (date.today() + timedelta(days=10)).isoformat()
+
+    def site(name, plays):
+        monkeypatch.setattr(config, "LISTENING_DB", str(tmp_path / "p"))
+        monkeypatch.setattr(listening, "_cache", {str(tmp_path / "p"): listening.Taste(plays=plays)})
+        (tmp_path / "p").touch()
+        conn = db.connect(tmp_path / f"{name}.db")
+        run = store.start_run(conn, "ticketmaster")
+        store.upsert_events(conn, run, [tm.normalize(tm_event(event_id="e1", name="Nova Vale", date=soon))], baseline=True)
+        store.finish_run(conn, run, fetched=1, api_calls=0, ok=True)
+        lift = listening.plays_bonus(plays.get("novavale", 0))
+        ideas = [{"key": "weekend:1", "kind": "weekend", "title": "Weekend", "score": 40 + lift,
+                  "facts": {"format": "weekend", "shows": []}, "event_ids": ["e1"]}]
+        if plays:  # only raised because you play them, and a cut to your lane
+            ideas += [{"key": "new:1", "kind": "new_tour", "title": "Small act", "score": 50,
+                       "facts": {"format": "new_tour", "your_plays": 400}, "event_ids": ["e1"]},
+                      {"key": "weekend_lane:1", "kind": "weekend", "title": "Your lane this weekend", "score": 50,
+                       "facts": {"format": "weekend", "lane": "rap", "shows": []}, "event_ids": ["e1"]}]
+        detectors.save_alerts(conn, ideas)
+        out = showcase.export(conn, tmp_path / name)
+        assert conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0] == len(ideas)  # the real data is untouched
+        return {f: json.loads((out / "data" / f"{f}.json").read_text(encoding="utf-8"))
+                for f in ("events", "alerts", "queue", "calendar")}
+
+    monkeypatch.setattr(config, "NEW_TOUR_MIN_SCORE", 99)
+    fan, stranger = site("fan", {"novavale": 400}), site("stranger", {})
+    assert fan["events"] == stranger["events"] and len(fan["events"]) == 1
+    for f in ("alerts", "queue", "calendar"):
+        a, b = (json.dumps(x[f]) for x in (fan, stranger))
+        assert "Small act" not in a and "Your lane" not in a
+        assert _scores(fan[f]) == _scores(stranger[f]) != []
+
+
+def _scores(value):
+    if isinstance(value, dict):
+        return ([value["score"]] if "score" in value else []) + [s for v in value.values() for s in _scores(v)]
+    return [s for v in value for s in _scores(v)] if isinstance(value, list) else []

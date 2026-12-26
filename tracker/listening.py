@@ -12,6 +12,8 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -40,10 +42,23 @@ class Taste:
 
 
 _cache: dict[str, Taste] = {}
+_hidden: ContextVar[bool] = ContextVar("listening_hidden", default=False)
+
+
+@contextmanager
+def hidden():
+    """No listening history inside this block (this thread only): the public showcase is scored without it."""
+    token = _hidden.set(True)
+    try:
+        yield
+    finally:
+        _hidden.reset(token)
 
 
 def load(path: str | None = None, today: date | None = None) -> Taste:
     """Read plays.db once per process (a few hundred ms for a large history)."""
+    if _hidden.get():
+        return Taste()
     path = path if path is not None else config.LISTENING_DB
     if not path or not Path(path).exists():
         return Taste()

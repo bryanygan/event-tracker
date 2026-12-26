@@ -18,11 +18,13 @@ import json
 import logging
 import re
 import shutil
+import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
-from . import api, config, db, music, opportunities, posts, publish, vinyl
+from . import api, config, db, detectors, listening, music, opportunities, posts, publish, scoring, vinyl
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +42,8 @@ PRIVATE_KEYS = {"my_plays", "your_plays", "plays", "seen_live", "my_bucket", "ti
                 "your_notes", "clips"}  # archive (backstop: drop_archive removes archive items whole)
 # Score parts that say what you listen to, watch, marked or noted: "in your rotation", "Core watchlist artist"
 _PRIVATE_COMPONENTS = {"search", "local", "relevance"}
+# Event ideas that list many shows: scored by the average show
+_ROUNDUPS = ("weekend", "stacked_month", "things_to_do", "recap")
 # Play counts written into reason lines and titles ("in your rotation (412 plays)", ", 88 plays", "🎧 ")
 _SCRUB = [(re.compile(r"\s*\(\d[\d,]* plays?\)"), ""), (re.compile(r",\s*\d[\d,]* plays?\b"), ""),
           (re.compile(r"🎧\s?\d*"), ""), (re.compile(r"Tour by an artist you've seen live"), "Tour news"),
@@ -136,6 +140,38 @@ def _public_score(value: dict) -> dict:
     return out
 
 
+def _without_taste(conn) -> sqlite3.Connection:
+    """An in-memory copy of the database with every event idea scored as if you had no listening history. Ideas
+    that were only raised because you play the artist are gone from it. Call inside listening.hidden()."""
+    copy = sqlite3.connect(":memory:", check_same_thread=False)
+    conn.backup(copy)
+    copy.row_factory = conn.row_factory
+    today = datetime.now(ZoneInfo(config.TIMEZONE)).date().isoformat()
+    scores = {e["id"]: e["score"] for e in scoring.upcoming_events(copy, today)}
+    posted = {r[0] for r in copy.execute("SELECT alert_id FROM posts WHERE alert_id IS NOT NULL")}
+    floor = {"new_tour": config.NEW_TOUR_MIN_SCORE, "status_change": config.NEW_TOUR_MIN_SCORE,
+             "presale_soon": config.PRESALE_MIN_SCORE}
+    for a in copy.execute("SELECT id, key, kind, facts, event_ids FROM alerts").fetchall():
+        if a["kind"] not in floor and a["kind"] not in _ROUNDUPS:
+            continue
+        facts = json.loads(a["facts"])
+        shows = [scores[i] for i in json.loads(a["event_ids"] or "[]") if i in scores]
+        if a["kind"] in floor:
+            score = max(shows, default=0)
+            drop = score < floor[a["kind"]]
+            score += 10 if a["kind"] == "new_tour" and not facts.get("already_had_philly_dates") else 0
+            score += detectors.comeback_bonus(facts.get("history")) if a["kind"] != "status_change" else 0
+        else:
+            score = round(sum(shows) / len(shows), 1) if shows else 0
+            drop = a["key"].startswith("weekend_lane:")  # the weekend cut to your genres and artists
+        if drop and a["id"] not in posted:  # a video you posted is public already
+            copy.execute("DELETE FROM alerts WHERE id=?", (a["id"],))
+        else:
+            copy.execute("UPDATE alerts SET score=? WHERE id=?", (score, a["id"]))
+    copy.commit()
+    return copy
+
+
 def _public_queue(queue: dict) -> dict:
     """In the order of the public scores: the original order would still show which ideas your taste lifted."""
     items = sorted(queue["items"], key=lambda i: (i.get("stage") not in opportunities.ACTIVE_STAGES,
@@ -198,7 +234,13 @@ def _runs(conn) -> list[dict]:
 
 
 def export(conn, out_dir: Path = SITE_DIR) -> Path:
-    """Write the showcase: the read-only React build plus cleaned JSON."""
+    """Write the showcase: the read-only React build plus cleaned JSON, all of it worked out without your
+    listening history."""
+    with listening.hidden(), closing(_without_taste(conn)) as public:
+        return _export(public, out_dir)
+
+
+def _export(conn, out_dir: Path) -> Path:
     if not (publish.STATIC_BUILD / "index.html").exists():
         raise ShowcaseError("Static dashboard not built. Run: cd dashboard && npm run build:static")
     if out_dir.exists():
@@ -227,7 +269,7 @@ def export(conn, out_dir: Path = SITE_DIR) -> Path:
         "events": api.list_events(q="", genre="", days=config.LOOKAHEAD_DAYS, limit=5000, c=conn),
         "genres": api.genres(c=conn),
         "runs": _runs(conn),
-        "posts": api.list_posts(c=conn),
+        "posts": [{**p, "opportunity_snapshot": None} for p in api.list_posts(c=conn)],  # its score had your taste in it
         "queue": queue,
         "calendar": api.calendar(c=conn),
         "analytics": {g: api.analytics(group_by=g, c=conn) for g in posts.GROUP_BY},
