@@ -14,18 +14,22 @@ const SUBS: NewsSub[] = ['stories', 'releases', 'discover', 'articles', ...(STAT
 
 export default function NewsView({ refreshKey }: { refreshKey: number }) {
   // The sub-view rides in the URL hash too (#news/discover), so it can be bookmarked
-  const [view, setViewState] = useState<NewsSub>(() => SUBS.find((s) => window.location.hash === `#news/${s}`) ?? 'stories')
+  const [chosen, setViewState] = useState<NewsSub>(() => SUBS.find((s) => window.location.hash === `#news/${s}`) ?? 'stories')
   const setView = (v: NewsSub) => { setViewState(v); history.replaceState(null, '', v === 'stories' ? '#news' : `#news/${v}`) }
   const [days, setDays] = useState(3)
   const [q, setQ] = useState('')
   const [source, setSource] = useState('')
   const [bySource, setBySource] = useState(false)
-  const [mine, setMine] = useState(true) // "For you": only articles that mention a watchlist artist
+  const [forYou, setForYou] = useState(true) // "For you": only articles that mention a watchlist artist
   const [mentions, setMentions] = useState(false) // also count artists named only in the summary
   const [articles, setArticles] = useState<NewsArticle[] | null>(null)
   const [health, setHealth] = useState<NewsHealth | null>(null)
   const [error, setError] = useState<string | null>(null)
   const latest = useLatest()
+  // The public showcase has the general headlines only: stories and artist tags would show the watchlist
+  const general = health?.general_only === true
+  const view = general ? 'articles' : chosen
+  const mine = forYou && !general
 
   useEffect(() => {
     if (view === 'articles') latest(api.news(days, mine), (a) => { setArticles(a); setError(null) }, (e) => setError(String(e)))
@@ -55,8 +59,8 @@ export default function NewsView({ refreshKey }: { refreshKey: number }) {
     <>
       <p className="muted small">
         Headlines from {sources.length} music-news feeds and channels, checked every 30 minutes
-        {lastCheck ? ` (last check ${fmtWhen(lastCheck.started_at)}, ${lastCheck.events_fetched} new)` : ''}, tagged
-        with your watchlist artists and grouped into stories. Nothing here becomes an idea until you press Send to queue.
+        {lastCheck ? ` (last check ${fmtWhen(lastCheck.started_at)}, ${lastCheck.events_fetched} new)` : ''}{general ? '.'
+          : ', tagged with your watchlist artists and grouped into stories. Nothing here becomes an idea until you press Send to queue.'}
       </p>
       {error && <div className="banner error">{error}</div>}
       {broken.length > 0 && (
@@ -67,10 +71,10 @@ export default function NewsView({ refreshKey }: { refreshKey: number }) {
       )}
 
       <div className="toolbar">
-        <button className={view === 'stories' ? 'tab active' : 'tab'} onClick={() => setView('stories')}
+        {!general && <><button className={view === 'stories' ? 'tab active' : 'tab'} onClick={() => setView('stories')}
                 title="Stories about your watchlist artists, best first">For you</button>
         <button className={view === 'releases' ? 'tab active' : 'tab'} onClick={() => setView('releases')}
-                title="Releases by your watchlist artists that no feed covered, from Deezer and Apple Music (iTunes)">New releases</button>
+                title="Releases by your watchlist artists that no feed covered, from Deezer and Apple Music (iTunes)">New releases</button></>}
         {!STATIC && <button className={view === 'discover' ? 'tab active' : 'tab'} onClick={() => setView('discover')}
                 title="Artists you don't follow yet, with why they're here (experimental)">Discover</button>}
         <button className={view === 'articles' ? 'tab active' : 'tab'} onClick={() => setView('articles')}>All headlines</button>
@@ -91,9 +95,9 @@ export default function NewsView({ refreshKey }: { refreshKey: number }) {
           <option value="">All sources</option>
           {sources.filter((s) => !s.official).map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
         </select>
-        <label className="small" title="Only articles about your watchlist artists">
-          <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> For you
-        </label>
+        {!general && <label className="small" title="Only articles about your watchlist artists">
+          <input type="checkbox" checked={forYou} onChange={(e) => setForYou(e.target.checked)} /> For you
+        </label>}
         {mine && (
           <label className="small" title="Also articles that only name the artist in the summary (roundups, credits)">
             <input type="checkbox" checked={mentions} onChange={(e) => setMentions(e.target.checked)} /> Include mentions

@@ -31,7 +31,7 @@ The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 | Discover reads Last.fm and Deezer together | Live on `main` |
 | Setlist hopes use Last.fm play counts | Live on `main` |
 | Post from Archive (concert footage) | Live on `main` |
-| Full-screen feed, and fixes from a whole-site review | Built and tested on `fix/site-review`, not merged yet |
+| Full-screen feed, and fixes from a whole-site review | Live on `main` |
 | Footage imported | ~1,380 videos from confirmed nights; about 600 more wait for disk space |
 | Song facts on clips | Live: release year / age, album, Grammys, biggest vs underrated, opened / closed the show, tour stats |
 | Paid spend (footage analysis) | ~$26 of a $40 cap (about $1.70 per 100 videos) |

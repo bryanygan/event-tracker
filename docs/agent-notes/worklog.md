@@ -604,3 +604,9 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 - Dashboard: Events and Alerts no longer stop at 300 / 100 rows; editing a draft saves only the fields you changed; a failure no view
   handles shows in a bar at the bottom; double taps save once; slow older answers are ignored (`dashboard/src/hooks.ts`); phone layout.
 - Left alone: a same-day double show shares one setlist prediction (rare); the tab buttons still take four rows on a phone (the user's call).
+
+## 2026-12-26 — Merged; showcase privacy finished
+
+- Merged the feed, the site review fixes and the showcase fix, and deployed them. A security check on the merge found the showcase still
+  gave listening away through `lane`, `feedback`, `coverage`, the seen-live points and wording. Checking the real export also found
+  artist tags on news, a source per watchlist artist's channel, and stories and roundups made only of watchlist artists. All closed.

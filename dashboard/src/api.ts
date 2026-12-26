@@ -453,6 +453,7 @@ export type NewsSource = {
 export type NewsHealth = {
   sources: NewsSource[]; checks: Run[]
   youtube?: { enabled: boolean; units_today: number; daily_cap: number }
+  general_only?: boolean // the public showcase: headlines only, no stories or artist tags
 }
 
 // Vinyl (tracker/vinyl.py): your Discogs collection and its video ideas

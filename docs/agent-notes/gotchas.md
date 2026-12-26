@@ -356,7 +356,9 @@
 
 - **Scrubbing the number isn't scrubbing the fact** (2026-12-26): the public showcase removed play counts but kept "in your rotation" and
   "Core watchlist artist", which still named the artists. The score parts that carry taste (`local`, `relevance`, `search`) are now
-  dropped whole, and the leak scan refuses those phrases.
+  dropped whole, and the leak scan refuses those phrases. A list chosen by taste is the same leak without the words: every story, new
+  release and artist channel is a watchlist artist, so those stay on the PC. A removed score part can also be worked back out from the
+  full score and `coverage`, so public scores are recomputed. Check any new field or tab against this before it goes in the export.
 - **Scroll snap follows the slide it's on** (2026-12-26): add slides above the snapped one and the browser stays with it, so a "Loading"
   slide at the end left the feed opened on the last slide. Keep placeholders out of the snap container.
 - **An idea that stops being detected is never refreshed** (2026-12-26): `save_alerts` only sees what this run raised, so a roundup or new

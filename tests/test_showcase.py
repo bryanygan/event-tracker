@@ -1,6 +1,6 @@
 import json
 
-from tracker import config, showcase
+from tracker import config, db, music, showcase
 
 
 def test_clean_drops_private_keys_and_scrubs_play_counts():
@@ -65,7 +65,7 @@ def test_showcase_never_says_what_you_listen_to_or_watch(tmp_path):
     assert out[1]["opportunity_snapshot"] == out[0] == {
         "title": "Nova Vale at Union Transfer", "reasons": ["Today"],
         "components": [{"key": "content", "why": "Tour news"}, {"key": "timing", "why": "Today"}],
-        "angle": "What the show is like, the setlist, the crowd."}
+        "angle": music.ANGLE["tour"]}
 
     data = tmp_path / "data"
     data.mkdir()
@@ -73,3 +73,48 @@ def test_showcase_never_says_what_you_listen_to_or_watch(tmp_path):
     assert showcase.leaks(tmp_path) == []
     (data / "x.json").write_text(json.dumps({"why": "Philly show, in your rotation"}), encoding="utf-8")
     assert len(showcase.leaks(tmp_path)) == 1  # a new wording that slips through stops the upload
+
+
+def _scored(local, content=75, why="Tour news", lane="other"):
+    return {"title": "Nova Vale at Union Transfer", "score": 90.0, "band": "strong", "coverage": 0.9, "lane": lane,
+            "feedback": "interested" if local == 100 else None, "reasons": [],
+            "components": [{"key": "local", "weight": 20, "value": local, "why": "x"},
+                           {"key": "content", "weight": 30, "value": content, "why": why},
+                           {"key": "search", "weight": 10, "value": None, "why": "unknown"},
+                           {"key": "timing", "weight": 10, "value": 55, "why": "Today"}]}
+
+
+def test_showcase_scores_do_not_depend_on_your_listening():
+    """The removed parts could be worked back out from the full score, `coverage`, `lane` or the seen-live points."""
+    yours = {**_scored(100, 95, "Tour by an artist you've seen live", "lane"), "score": 97.0, "coverage": 1.0}
+    other = _scored(70)
+    assert showcase.clean(yours) == showcase.clean(other)
+    assert showcase.clean(yours)["score"] == 70.0 and showcase.clean(yours)["band"] == "medium"
+    philly = ", and a Philly date (2027-01-09, Union Transfer)"
+    assert (showcase.clean(_scored(100, 100, "Tour by an artist you've seen live" + philly))
+            == showcase.clean({**_scored(100, 85, "Tour news" + philly)}))
+
+
+def test_showcase_drops_ideas_picked_by_your_taste_but_keeps_posted_videos():
+    ideas = [{"id": 1, "kind": "music_story"}, {"id": 2, "kind": "new_music_friday"}, {"id": 3, "lane": "music"},
+             {"id": 4, "kind": "vinyl", "facts": {"format": "vinyl_look_into"}}, {"id": 5, "kind": "vinyl", "facts": {}},
+             {"id": 6, "kind": "weekend"}, {"id": 7, "kind": "music_story", "posted_at": "2026-12-01T00:00:00Z"}]
+    assert [i["id"] for i in showcase.drop_taste({"items": ideas})["items"]] == [5, 6, 7]
+
+
+def test_exported_news_never_names_the_watchlist(tmp_path, monkeypatch):
+    conn = db.connect(tmp_path / "s.db")
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "index.html").write_text("<html></html>", encoding="utf-8")
+    monkeypatch.setattr(showcase.publish, "STATIC_BUILD", build)
+    feed = {"key": "blog", "name": "Example Blog", "official": False}
+    channel = {"key": "yt-artist:1", "name": "Nova Vale (YouTube)", "official": True}
+    monkeypatch.setattr(showcase.api, "news_sources", lambda c: {"sources": [feed, channel], "checks": []})
+    monkeypatch.setattr(showcase.api, "news_articles", lambda **k: [
+        {"id": 1, "source_key": "blog", "title": "A headline", "artists": [{"name": "Nova Vale"}]},
+        {"id": 2, "source_key": "yt-artist:1", "title": "Official video", "artists": [{"name": "Nova Vale"}]}])
+    site = showcase.export(conn, tmp_path / "site")
+    text = "".join(f.read_text(encoding="utf-8") for f in (site / "data").glob("*.json"))
+    assert "Nova Vale" not in text and "A headline" in text
+    assert json.loads((site / "data" / "stories.json").read_text(encoding="utf-8")) == []

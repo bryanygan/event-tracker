@@ -6,7 +6,8 @@
 
 Same static build as the private snapshot (tracker/publish.py), but meant to be public, so the data is
 cleaned first: no listening history (play counts, "seen live", watchlist), no private notes or trends, no
-costs, no run errors, no link to the editable dashboard. Before uploading, `leaks` scans every file for
+costs, no run errors, no link to the editable dashboard. Lists your taste picked (stories, new releases, music
+ideas, artists' own channels) are left out whole. Before uploading, `leaks` scans every file for
 anything that must stay on this PC (.env values, the phone-editing host, local paths, play counts) and
 refuses to upload if it finds one. Leave SHOWCASE_PROJECT empty to turn it off.
 """
@@ -21,7 +22,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import api, config, db, posts, publish, vinyl
+from . import api, config, db, music, opportunities, posts, publish, vinyl
 
 log = logging.getLogger(__name__)
 
@@ -34,17 +35,20 @@ PRIVATE_KEYS = {"my_plays", "your_plays", "plays", "seen_live", "my_bucket", "ti
                 "month_cost_usd", "drafting", "publish", "edit_url", "error", "metrics_due",
                 "image_url",  # show posters and artist photos belong to their owners: not on the public site
                 "niche",  # an event in your genres, or by an artist you play
+                "feedback",  # the buttons you pressed on a story
+                "music_news",  # on an event idea: only there when one of its acts is on your watchlist
                 "your_notes", "clips"}  # archive (backstop: drop_archive removes archive items whole)
 # Score parts that say what you listen to, watch, marked or noted: "in your rotation", "Core watchlist artist"
 _PRIVATE_COMPONENTS = {"search", "local", "relevance"}
 # Play counts written into reason lines and titles ("in your rotation (412 plays)", ", 88 plays", "🎧 ")
 _SCRUB = [(re.compile(r"\s*\(\d[\d,]* plays?\)"), ""), (re.compile(r",\s*\d[\d,]* plays?\b"), ""),
           (re.compile(r"🎧\s?\d*"), ""), (re.compile(r"Tour by an artist you've seen live"), "Tour news"),
-          (re.compile(r"You've seen them live: what"), "What")]
+          (re.compile(r"You've seen them live: what the show is like, the setlist, the crowd\."), music.ANGLE["tour"]),
+          (re.compile(r", your taste\)"), ")"), (re.compile(r": your top kind of story"), "")]
 _LEAK_PATTERNS = [re.compile(r"\b\d[\d,]* plays?\b", re.I), re.compile(r"[A-Za-z]:\\\\?Users", re.I),
                   re.compile(r"plays\.db", re.I),
                   re.compile(r"your rotation\b|core watchlist|on your watch list|artist you've seen live|"
-                             r"\byou've seen them live:", re.I)]
+                             r"\byou've seen them live:|from your watch ?list|artists you play a lot", re.I)]
 
 
 # .env settings that aren't secret and may legitimately show (the model name on the header)
@@ -91,15 +95,62 @@ def drop_archive(value, alert_ids: frozenset = frozenset()):
     return value
 
 
+def _is_taste(value) -> bool:
+    """An idea whose artists were picked by what you play or watch: music news, release roundups, records to look
+    into. Leaving the reason out isn't enough, the list itself is the answer. A video you posted is public already."""
+    if not isinstance(value, dict) or value.get("posted_at"):
+        return False
+    facts = value.get("facts") if isinstance(value.get("facts"), dict) else {}
+    return (value.get("kind") in config.MUSIC_KINDS or value.get("lane") == "music"
+            or "vinyl_look_into" in (value.get("format"), facts.get("format")))
+
+
+def drop_taste(value):
+    """A copy without the ideas `_is_taste` finds, in any list however deep."""
+    if isinstance(value, dict):
+        return {k: drop_taste(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [drop_taste(v) for v in value if not _is_taste(v)]
+    return value
+
+
+def _public_score(value: dict) -> dict:
+    """The score worked out again from the public parts alone: the full score and `coverage` next to the remaining
+    parts would give the removed ones back by arithmetic."""
+    parts = [c for c in value["components"] if isinstance(c, dict)]
+    private = {c.get("why") for c in parts if c.get("key") in _PRIVATE_COMPONENTS}
+    public = []
+    for c in parts:
+        if c.get("key") in _PRIVATE_COMPONENTS:
+            continue
+        if "you've seen live" in (c.get("why") or "") and c.get("value") is not None:  # music.content scores it higher
+            base = music.CONTENT["tour"][0]
+            c = {**c, "value": base + 10 if "Philly date" in c["why"] else base}
+        public.append(c)
+    out = {**value, "components": public, "reasons": [r for r in value.get("reasons") or [] if r not in private]}
+    if len(public) < len(parts) and "score" in value:
+        known = [c for c in public if c.get("value") is not None and c.get("weight")]
+        weight, total = sum(c["weight"] for c in known), sum(c.get("weight") or 0 for c in public)
+        score = round(sum(c["weight"] * c["value"] for c in known) / weight, 1) if weight else None
+        out.update(score=score, band=music._band(score), coverage=round(weight / total, 2) if total else 0.0)
+    return out
+
+
+def _public_queue(queue: dict) -> dict:
+    """In the order of the public scores: the original order would still show which ideas your taste lifted."""
+    items = sorted(queue["items"], key=lambda i: (i.get("stage") not in opportunities.ACTIVE_STAGES,
+                                                  not i.get("shortlisted"), -(i.get("score") or 0)))
+    return {**queue, "items": items}
+
+
 def clean(value):
     """A copy with the private keys and score parts removed and play counts scrubbed out of every string."""
     if isinstance(value, dict):
         # A private part's explanation is often repeated word for word in the top reasons.
         if isinstance(value.get("components"), list):
-            parts = [c for c in value["components"] if isinstance(c, dict)]
-            private = {c.get("why") for c in parts if c.get("key") in _PRIVATE_COMPONENTS}
-            value = {**value, "components": [c for c in parts if c.get("key") not in _PRIVATE_COMPONENTS],
-                     "reasons": [r for r in value.get("reasons") or [] if r not in private]}
+            value = _public_score(value)
+        if value.get("lane") in ("lane", "other"):  # "lane" = your genres or artists; the page doesn't show it
+            value = {**value, "lane": "other"}
         return {k: clean(v) for k, v in value.items() if k not in PRIVATE_KEYS}
     if isinstance(value, list):
         return [clean(v) for v in value]
@@ -166,7 +217,10 @@ def export(conn, out_dir: Path = SITE_DIR) -> Path:
     queue = api.queue(c=conn)  # the main list: the recaps picked for it, not the whole Recaps tab
     recap_ids = ",".join(str(i["alert_id"]) for i in queue["items"] if i["kind"] == "recap")
     recap_ideas = api.list_alerts(status="open", ids=recap_ids, c=conn) if recap_ids else []
+    # News: the general feeds only. Stories, new releases, the artist tags and the artists' own channels are your
+    # watchlist by another name, so none of them leave the PC (`general_only` tells the page to hide those tabs).
     news_sources = api.news_sources(c=conn)
+    own_channels = {s["key"] for s in news_sources["sources"] if s["official"]}
     files = {
         "summary": summary,
         "alerts": alerts + vinyl_ideas + recap_ideas,
@@ -179,16 +233,20 @@ def export(conn, out_dir: Path = SITE_DIR) -> Path:
         "analytics": {g: api.analytics(group_by=g, c=conn) for g in posts.GROUP_BY},
         "trends": [],  # your own notes
         "vinyl": vinyl.overview(conn),
-        "news": api.news_articles(days=14, c=conn),
-        "news_sources": {"sources": news_sources["sources"],
+        "news": [{**a, "artists": []} for a in api.news_articles(days=14, limit=5000, c=conn)
+                 if a["source_key"] not in own_channels][:500],
+        "news_sources": {"general_only": True,
+                         "sources": [s for s in news_sources["sources"] if not s["official"]],
                          "checks": [{k: r[k] for k in ("id", "started_at", "finished_at", "events_fetched", "ok")}
                                     for r in news_sources["checks"]]},
-        "stories": api.news_stories(days=14, c=conn),
+        "stories": [],
     }
     archive_ids = frozenset(r["id"] for r in conn.execute("SELECT id FROM alerts WHERE kind=?", (config.ARCHIVE_KIND,)))
     for name, payload in files.items():
-        (data / f"{name}.json").write_text(json.dumps(clean(drop_archive(payload, archive_ids)), ensure_ascii=False),
-                                           encoding="utf-8")
+        public = clean(drop_taste(drop_archive(payload, archive_ids)))
+        if name == "queue":
+            public = _public_queue(public)
+        (data / f"{name}.json").write_text(json.dumps(public, ensure_ascii=False), encoding="utf-8")
     (out_dir / "_headers").write_text(publish.HEADERS_FILE, encoding="utf-8")
     (out_dir / "robots.txt").write_text("User-agent: *\nDisallow: /\n", encoding="utf-8")
     log.info("Exported showcase to %s (%d ideas, %d events)", out_dir, len(files["alerts"]), len(files["events"]))
