@@ -31,6 +31,7 @@ import tempfile
 import threading
 import time
 import uuid as uuidlib
+from collections import deque
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -44,7 +45,7 @@ from .store import now_iso
 log = logging.getLogger(__name__)
 TZ = ZoneInfo(config.TIMEZONE)
 VERSIONS = ("original", "edited")
-ACTIONS = ("viewed", "saved", "skipped", "exported", "posted")
+ACTIONS = ("viewed", "swiped", "saved", "skipped", "exported", "posted")  # swiped: passed in the full-screen feed
 
 
 class MediaError(Exception):
@@ -463,7 +464,8 @@ def _eligible(conn, today: date) -> list[dict]:
            JOIN renditions r ON r.id = mo.rendition_id WHERE a.action='posted' AND a.undone_at IS NULL""")}
     skipped = _active(conn, "skipped", (now - timedelta(days=config.ARCHIVE_SKIP_DAYS)).isoformat())
     views: dict[int, int] = {}
-    for r in conn.execute("SELECT moment_id, COUNT(*) n FROM clip_actions WHERE action='viewed' AND created_at >= ? "
+    for r in conn.execute("SELECT moment_id, COUNT(*) n FROM clip_actions WHERE action IN ('viewed','swiped') "
+                          "AND undone_at IS NULL AND created_at >= ? "
                           "GROUP BY moment_id", ((now - timedelta(days=3)).isoformat(),)):
         views[r["moment_id"]] = r["n"]
     out = []
@@ -569,6 +571,20 @@ def _make_batch(conn, day: date, batch: int) -> None:
     conn.commit()
 
 
+def _skip_since() -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=config.ARCHIVE_SKIP_DAYS)).isoformat()
+
+
+def _state(conn, moment_id: int) -> dict:
+    """What you last decided about a moment (a skip counts for ARCHIVE_SKIP_DAYS), and the range and text you saved."""
+    rows = [dict(r) for r in conn.execute(
+        """SELECT * FROM clip_actions WHERE moment_id=? AND undone_at IS NULL AND (action IN ('saved','posted')
+           OR (action='skipped' AND created_at >= ?)) ORDER BY id""", (moment_id, _skip_since()))]
+    saved = next((r for r in reversed(rows) if r["action"] == "saved"), None)
+    return {"state": rows[-1]["action"] if rows else None,
+            "saved": saved and {k: saved[k] for k in ("id", "start_ms", "end_ms", "overlay", "description")}}
+
+
 def _card(conn, moment_id: int) -> dict | None:
     r = conn.execute("""SELECT mo.*, r.uuid, r.version, r.duration_ms, r.hdr, r.has_audio, r.fingerprint AS rfp,
                                me.cloud_only, me.duplicate_of, me.taken_local
@@ -577,8 +593,6 @@ def _card(conn, moment_id: int) -> dict | None:
     if r is None:
         return None
     f = _clip_facts(conn, r["uuid"])
-    saved = _active(conn, "saved").get(moment_id)
-    state = next((a for a in ("posted", "skipped", "saved") if moment_id in _active(conn, a)), None)
     group = [x["uuid"] for x in conn.execute(
         "SELECT uuid FROM media WHERE removed=0 AND kind='video' AND (uuid=? OR duplicate_of=? OR uuid=?)",
         (r["duplicate_of"] or r["uuid"], r["duplicate_of"] or r["uuid"], r["uuid"]))]
@@ -603,6 +617,12 @@ def _card(conn, moment_id: int) -> dict | None:
         copy["overlays"] = [{"key": f"clip_{i}", "text": o["text"], "why": f"this clip · {o['angle']}"}
                             for i, o in enumerate(written["overlays"])] + copy["overlays"]
         copy["descriptions"] = list(dict.fromkeys(written["descriptions"] + copy["descriptions"]))
+    state = _state(conn, moment_id)
+    mine = state["saved"] or {}  # the lines you saved stay on the list after a rewrite, or the card would swap them
+    if mine.get("overlay") and mine["overlay"] not in [o["text"] for o in copy["overlays"]]:
+        copy["overlays"] = [*copy["overlays"], {"key": "saved", "text": mine["overlay"], "why": "the line you saved"}]
+    if mine.get("description") and mine["description"] not in copy["descriptions"]:
+        copy["descriptions"] = [*copy["descriptions"], mine["description"]]
     # the recording's other analysed moments: one tap sets the range (a long song often has two or three)
     others = [dict(x) for x in conn.execute(
         """SELECT id, start_ms, end_ms, reason FROM moments WHERE rendition_id=? AND fingerprint=? AND origin = ?
@@ -622,7 +642,7 @@ def _card(conn, moment_id: int) -> dict | None:
         "hdr": bool(r["hdr"]), "has_audio": bool(r["has_audio"]),
         "alternatives": others_r,
         "other_moments": others,
-        "state": state, "saved": saved and {k: saved[k] for k in ("start_ms", "end_ms", "overlay", "description")},
+        **state,
         **copy,
     }
 
@@ -659,11 +679,18 @@ def edited_media(conn) -> list[dict]:
             or abs((r["original"] or 0) - (r["duration"] or 0)) >= config.ARCHIVE_EXACT_COPY_SECONDS]
 
 
-def edits(conn, after: int | None = None, limit: int | None = None) -> dict:
-    """"My edits": your own cuts, to post again with new words. Best first, the ones posted from here last. Unlike
-    Today, they stay after posting, don't rotate daily, and open on the whole cut: you already chose the part.
-    after: the last card you have (moment_id), for the next page."""
-    limit = limit or _batch_size()
+def _decided(conn, action: str, since: str = "") -> dict[int, tuple[str, str]]:
+    """action id -> (video, recording) for every live action of this kind. Includes moments an older analysis picked:
+    analysing a video again mustn't forget what you decided about it."""
+    return {r["id"]: (r["uuid"], r["grp"]) for r in conn.execute(
+        """SELECT a.id, r.uuid, COALESCE(o.uuid, r.uuid) AS grp FROM clip_actions a
+           JOIN moments mo ON mo.id = a.moment_id JOIN renditions r ON r.id = mo.rendition_id
+           JOIN media me ON me.uuid = r.uuid LEFT JOIN media o ON o.uuid = me.duplicate_of
+           WHERE a.action = ? AND a.undone_at IS NULL AND a.created_at >= ? ORDER BY a.id""", (action, since))}
+
+
+def _edit_order(conn) -> tuple[list[dict], int, int]:
+    """Your cuts that are on the PC, best first with the posted ones last; then how many are here and how many exist."""
     mine = {r["uuid"]: r for r in edited_media(conn)}
     best: dict[str, tuple] = {}
     ready = set()
@@ -679,8 +706,19 @@ def edits(conn, after: int | None = None, limit: int | None = None) -> dict:
         rank = (ORIGIN_RANK.get(r["origin"], 5), -_score(r, 0), r["id"])
         if r["uuid"] not in best or rank < best[r["uuid"]][0]:
             best[r["uuid"]] = (rank, r)
-    posted = _active(conn, "posted")
-    order = sorted((r for _, r in best.values()), key=lambda r: (r["id"] in posted, -_score(r, 0), r["id"]))
+    posted = {u for u, _ in _decided(conn, "posted").values()}  # by video: a newer analysis has other moments
+    order = sorted((r for _, r in best.values()), key=lambda r: (r["uuid"] in posted, -_score(r, 0), r["id"]))
+    for r in order:
+        r["posted"] = r["uuid"] in posted
+    return order, len(ready), len(mine)
+
+
+def edits(conn, after: int | None = None, limit: int | None = None) -> dict:
+    """"My edits": your own cuts, to post again with new words. Best first, the ones posted from here last. Unlike
+    Today, they stay after posting, don't rotate daily, and open on the whole cut: you already chose the part.
+    after: the last card you have (moment_id), for the next page."""
+    limit = limit or _batch_size()
+    order, ready, total = _edit_order(conn)
     ids = [r["id"] for r in order]
     start = ids.index(after) + 1 if after in ids else 0  # skipped ones keep their place, so pages never shift
     since = (datetime.now(timezone.utc) - timedelta(days=config.ARCHIVE_SKIP_DAYS)).isoformat()
@@ -689,8 +727,8 @@ def edits(conn, after: int | None = None, limit: int | None = None) -> dict:
     cards = [_whole_cut(c) for c in (_card(conn, i) for i in left[:limit]) if c]
     _add_posted(conn, cards)
     clip_copy.lead_with_new_angle(cards)
-    waiting = len(mine) - len(ready)
-    note = f"{len(ready)} of your cuts" + (f". {waiting} more aren't on the PC yet: new batches bring them first."
+    waiting = total - ready
+    note = f"{ready} of your cuts" + (f". {waiting} more aren't on the PC yet: new batches bring them first."
                                           if waiting else ".")
     return {"day": _today().isoformat(), "view": "edits", "batch": None, "cards": cards, "more": len(left) > limit,
             "note": note if ready or waiting else "No edited or trimmed videos in your concert album yet."}
@@ -713,6 +751,73 @@ def _whole_cut(card: dict) -> dict:
         return card
     moment = {"id": card["moment_id"], "start_ms": s, "end_ms": e, "reason": card["reason"]}
     return {**card, "start_ms": 0, "end_ms": full, "other_moments": [moment, *card["other_moments"]]}
+
+
+# --- the full-screen feed ------------------------------------------------------------------------------------------
+
+FEED_VIEWS = ("all", "edits", "saved")
+
+
+def _spread(rows: list[dict], gap: int) -> list[dict]:
+    """Best first, but a night or an artist waits until `gap` others have been shown (when there are others)."""
+    left, out, recent = list(rows), [], deque(maxlen=gap)
+    while left:
+        near = set().union(*recent)
+        i = next((i for i, r in enumerate(left) if not near & r["keys"]), 0)
+        r = left.pop(i)
+        out.append(r)
+        recent.append(r["keys"])
+    return out
+
+
+def feed(conn, view: str = "all") -> dict:
+    """Every clip to scroll through, in order, as moment ids: the cards come a few at a time from feed_cards, so the
+    order can't shift under you. Read live, so new imports join by themselves. Ones you haven't swiped past come first;
+    the rest follow, longest ago first (in My edits, then the posted ones). One entry per recording (its trims included), showing the moment you've swiped
+    past least. seen: how many ids at the end you've passed or posted before."""
+    if view == "saved":  # a short list you chose: it keeps its order
+        return {"view": view, "ids": [c["moment_id"] for c in picks(conn, view="saved")["cards"] if not c["stale"]],
+                "seen": 0}
+    # when you last passed something is its newest swipe's id: times are whole seconds, and flicking is faster
+    passed, skipped = _decided(conn, "swiped"), _decided(conn, "skipped", _skip_since())
+    if view == "edits":
+        last = {uuid: i for i, (uuid, _) in passed.items()}  # (ids ascend: the newest stays)
+        hidden = {uuid for uuid, _ in skipped.values()}
+        order = [r for r in _edit_order(conn)[0] if r["uuid"] not in hidden]
+        order.sort(key=lambda r: (r["posted"], last.get(r["uuid"], 0)))  # stable: unswiped ones keep best first
+        return {"view": view, "ids": [r["id"] for r in order],
+                "seen": sum(1 for r in order if r["posted"] or r["uuid"] in last)}
+
+    last = {group: i for i, (_, group) in passed.items()}
+    by_moment = {m: a["id"] for m, a in _active(conn, "swiped").items()}
+    # skipping or posting one moment settles the recording and its trims
+    settled = {g for _, g in skipped.values()} | {g for _, g in _decided(conn, "posted").values()}
+    groups: dict[str, list[dict]] = {}
+    for r in _candidates(conn, _today()):
+        if r["group"] not in settled and resolve(r["preview_path"]) and resolve(r["source_path"]):
+            groups.setdefault(r["group"], []).append(r)
+    fresh, seen = [], []
+    for group, rows in groups.items():
+        best = min(rows, key=lambda r: (by_moment.get(r["id"], 0), -_score(r, 0), r["id"]))
+        best["score"] = _score(best, 0)
+        (seen if group in last else fresh).append(best)
+    for r in fresh:
+        artist = listening.artist_key(_clip_facts(conn, r["uuid"]).get("artist") or "")
+        r["keys"] = {k for k in (r["show_id"] and f"show:{r['show_id']}", artist and f"artist:{artist}") if k}
+    fresh.sort(key=lambda r: (-r["score"], r["id"]))
+    seen.sort(key=lambda r: last[r["group"]])
+    order = _spread(fresh, config.ARCHIVE_FEED_GAP) + seen
+    return {"view": view, "ids": [r["id"] for r in order], "seen": len(seen)}
+
+
+def feed_cards(conn, ids: list[int], view: str = "all") -> list[dict]:
+    """The cards for part of the feed. One that's gone (replaced by a new edit, say) is left out."""
+    cards = [c for c in (_card(conn, i) for i in ids) if c and not c["stale"]]
+    if view == "edits":
+        cards = [_whole_cut(c) for c in cards]
+    _add_posted(conn, cards, guesses=view == "edits")
+    clip_copy.lead_with_new_angle(cards)
+    return cards
 
 
 def _note(conn, cards: list[dict]) -> str | None:
@@ -767,27 +872,29 @@ def _range(conn, moment_id: int, start_ms, end_ms) -> tuple[dict, int, int]:
 def act(conn, moment_id: int, action: str, *, start_ms: int | None = None, end_ms: int | None = None,
         overlay: str | None = None, description: str | None = None, post_url: str | None = None,
         request_key: str | None = None) -> dict:
-    """Record one action. A repeated request_key returns the first result instead of a second row."""
+    """Record one action; answers with the row and the clip's state now. A repeated request_key returns the first
+    result instead of a second row."""
     if action not in ACTIONS or action == "exported":
-        raise ValueError(f"action must be one of viewed, saved, skipped, posted")
+        raise ValueError(f"action must be one of viewed, swiped, saved, skipped, posted")
     if request_key:
         old = conn.execute("SELECT * FROM clip_actions WHERE request_key=?", (request_key,)).fetchone()
         if old:
-            return dict(old)
+            return {**dict(old), **_state(conn, old["moment_id"])}
     s = e = None
     if action in ("saved", "posted"):
         _, s, e = _range(conn, moment_id, start_ms, end_ms)
     elif not conn.execute("SELECT 1 FROM moments WHERE id=?", (moment_id,)).fetchone():
         raise LookupError("no such moment")
-    if action == "saved":  # one saved state per moment: the newest range and copy
-        conn.execute("UPDATE clip_actions SET undone_at=? WHERE moment_id=? AND action='saved' AND undone_at IS NULL",
-                     (now_iso(), moment_id))
+    if action in ("saved", "skipped"):  # one of each per moment (the newest range and copy; one undo is enough)
+        conn.execute("UPDATE clip_actions SET undone_at=? WHERE moment_id=? AND action=? AND undone_at IS NULL",
+                     (now_iso(), moment_id, action))
     cur = conn.execute("""INSERT INTO clip_actions (moment_id, action, start_ms, end_ms, overlay, description, post_url,
                           request_key, created_at) VALUES (?,?,?,?,?,?,?,?,?)""",
                        (moment_id, action, s, e, (overlay or "")[:500] or None, (description or "")[:2200] or None,
                         (post_url or "")[:500] or None, request_key, now_iso()))
     conn.commit()
-    return dict(conn.execute("SELECT * FROM clip_actions WHERE id=?", (cur.lastrowid,)).fetchone())
+    return {**dict(conn.execute("SELECT * FROM clip_actions WHERE id=?", (cur.lastrowid,)).fetchone()),
+            **_state(conn, moment_id)}
 
 
 def undo(conn, action_id: int) -> dict:
@@ -797,7 +904,8 @@ def undo(conn, action_id: int) -> dict:
     if row["undone_at"] is None:
         conn.execute("UPDATE clip_actions SET undone_at=? WHERE id=?", (now_iso(), action_id))
         conn.commit()
-    return dict(conn.execute("SELECT * FROM clip_actions WHERE id=?", (action_id,)).fetchone())
+    return {**dict(conn.execute("SELECT * FROM clip_actions WHERE id=?", (action_id,)).fetchone()),
+            **_state(conn, row["moment_id"])}
 
 
 def name_song(conn, moment_id: int, title: str, rewrite: bool = True, artist: str | None = None,

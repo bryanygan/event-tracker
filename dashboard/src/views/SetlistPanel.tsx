@@ -23,9 +23,13 @@ export default function SetlistPanel({ alertId, onDraft }: { alertId: number; on
       if (!current) return
       setData(d); setError('')
       if (d.step) timer = setTimeout(() => setTick((t) => t + 1), 1500)
-    }).catch((e) => { if (current) setError(String((e as Error).message)) })
+    }).catch((e) => {
+      if (!current) return
+      setError(String((e as Error).message))
+      if (data?.step) timer = setTimeout(() => setTick((t) => t + 1), 4000) // a lookup is running: one lost answer doesn't end the wait
+    })
     return () => { current = false; clearTimeout(timer) }
-  }, [alertId, artist, tick])
+  }, [alertId, artist, tick]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { // a new lookup: start from the five likeliest and one wish of each kind, up to three
     if (!data?.found) return
     const kinds = new Set<string>()

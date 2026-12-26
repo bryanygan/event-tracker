@@ -599,6 +599,7 @@ ARCHIVE_EXPORT_CACHE_GB = float(os.getenv("ARCHIVE_EXPORT_CACHE_GB", "3"))
 ARCHIVE_FREE_MARGIN_GB = 3.0           # an import leaves at least this much free on the media drive
 ARCHIVE_PREVIEW_SHORT_SIDE = 540       # preview width for portrait footage (height for landscape)
 ARCHIVE_PICKS_PER_BATCH = 8            # cards a day (5-10); fewer if there aren't that many worth posting
+ARCHIVE_FEED_GAP = 4                   # full-screen feed: clips between two from the same night or artist
 ARCHIVE_SKIP_DAYS = 7                  # a skipped moment stays out of picks this long
 ARCHIVE_WHOLE_CLIP_MAX_SECONDS = 60    # an unanalyzed video this short is suggested whole...
 ARCHIVE_UNANALYZED_RANGE_SECONDS = 20  # ...a longer one starts with this much, labelled unanalyzed

@@ -66,8 +66,14 @@ def presale_script(facts: dict) -> str:
         if h.get("last_philly_show_was_multi_act"):
             lines.append(f"Last time was a {h['last_philly_show_lineup_size']}-act lineup at {h['last_philly_venue']}.")
     first = True
+    split = any(s.get("for") for s in sales)  # the shows don't share their sale times: say which show each is for
+    for s in sales if split else []:
+        name = "The general on-sale" if s["name"] == GENERAL else f"The {pretty_sale_name(s['name'])}"
+        lines.append(f"{name} for {'the ' + s['for'] + ' show' if s.get('for') else 'every show'} opens {s['opens']}.")
+    if split:
+        lines[-len(sales)] = f"Here's when {artist} tickets open. " + lines[-len(sales)]
     general_only = all(n == GENERAL for names in by_time.values() for n in names)
-    for opens, names in by_time.items():
+    for opens, names in (() if split else by_time.items()):
         presales = [n for n in names if n != GENERAL]
         has_general = GENERAL in names
         if presales:
@@ -280,14 +286,15 @@ def caption_for(facts: dict) -> str:
     if facts.get("format") == "presale":
         sales = facts.get("all_sales") or [{"name": facts["sale_name"], "opens": facts["sale_opens"]}]
         first = sales[0]
-        parts = [f"{artist} tickets 🎟️ {pretty_sale_name(first['name'])}: {first['opens']}."]
+        which = lambda s: f" ({s['for']} show)" if s.get("for") else ""
+        parts = [f"{artist} tickets 🎟️ {pretty_sale_name(first['name'])}{which(first)}: {first['opens']}."]
         if comeback(facts):  # setlist.fm's API terms ask for credit where their data is shown
             h = facts["history"]
             lineup = f"a {h['last_philly_show_lineup_size']}-act lineup, " if h.get("last_philly_show_was_multi_act") else ""
             parts.insert(0, f"First Philly show since {h['last_philly_show_year']} ({lineup}per setlist.fm)!")
         general = next((s for s in sales[1:] if s["name"] == GENERAL), None)
         if general:
-            parts.append(f"General on-sale: {general['opens']}.")
+            parts.append(f"General on-sale{which(general)}: {general['opens']}.")
         show = facts["shows"][0]
         more = f" (+{len(facts['shows']) - 1} more)" if len(facts["shows"]) > 1 else ""
         parts.append(f"Show: {show['date']}{more} at {show.get('venue', 'TBA')}.")

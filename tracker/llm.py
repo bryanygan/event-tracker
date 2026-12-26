@@ -70,7 +70,7 @@ FORMAT_GUIDES = {
     "presale": (
         "Video: presale/on-sale alert for {artist}. Urgent but not spammy. Tickets are NOT on sale yet: talk "
         "about when they open, never say they're live now. Say when it opens (copy sale_opens exactly) and "
-        "which show(s) it's for. If all_sales lists more windows, mention the general on-sale time too. "
+        "which show(s) it's for. If all_sales lists more windows, mention the general on-sale time too. A window with \"for\" is only for that date's show: say so. "
         "Presale codes are not in the facts: tell people to check the artist's socials or Ticketmaster, and "
         "never make up a code.\n"
         "Example hook: \"Set an alarm. [Artist] tickets drop [day]\"\n"
@@ -596,7 +596,7 @@ def onscreen_lines(facts: dict) -> list[str]:
         if (facts.get("history") or {}).get("is_comeback"):
             lines.append(f"FIRST PHILLY SHOW SINCE {facts['history']['last_philly_show_year']}")
         for sale in facts.get("all_sales") or [{"name": facts["sale_name"], "opens": facts["sale_opens"]}]:
-            lines.append(f"{sale['name'].upper()}: {sale['opens']}")
+            lines.append(f"{sale['name'].upper()}{' (' + sale['for'] + ')' if sale.get('for') else ''}: {sale['opens']}")
     elif fmt == "new_tour":
         lines.append(f"{'NEW DATE' if facts.get('already_had_philly_dates') else 'JUST ANNOUNCED'}: {facts['artist']}")
         if (facts.get("history") or {}).get("is_comeback"):

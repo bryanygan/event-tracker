@@ -20,7 +20,7 @@ The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 
 ---
 
-## Current state (2026-12-24)
+## Current state (2026-12-26)
 
 | Area | State |
 |---|---|
@@ -31,6 +31,7 @@ The original brief is in [event-tracker-pipeline.md](event-tracker-pipeline.md).
 | Discover reads Last.fm and Deezer together | Live on `main` |
 | Setlist hopes use Last.fm play counts | Live on `main` |
 | Post from Archive (concert footage) | Live on `main` |
+| Full-screen feed, and fixes from a whole-site review | Built and tested on `fix/site-review`, not merged yet |
 | Footage imported | ~1,380 videos from confirmed nights; about 600 more wait for disk space |
 | Song facts on clips | Live: release year / age, album, Grammys, biggest vs underrated, opened / closed the show, tour stats |
 | Paid spend (footage analysis) | ~$26 of a $40 cap (about $1.70 per 100 videos) |
@@ -46,7 +47,7 @@ Open http://127.0.0.1:8765 on the PC, or the same dashboard on your phone throug
 | Tab | What it's for |
 |---|---|
 | **What to post** | Search events, music news, vinyl and footage. Filter by status or format and explore angles before drafting |
-| **Post from Archive** | Your concert clips, one card at a time: play, trim, name the song, pick captions, save the clip. **My edits** lists the ones you cut yourself, to post again with new words |
+| **Post from Archive** | Your concert clips, one card at a time: play, trim, name the song, pick captions, save the clip. **My edits** lists the ones you cut yourself, to post again with new words. **Scroll full screen** plays every clip one swipe at a time |
 | **Recaps** | ~150 broad roundups (weeks, weekends, months, holidays, runs of nights), drafted on click |
 | **Alerts & drafts** | Everything the detectors found, with full drafts to edit and approve |
 | **Posted** | Log what you published and compare hooks, angles, series, formats and video styles at the same age |
@@ -127,6 +128,14 @@ not mark them viewed. Matches and the editor stay off the public snapshot.
 and [Song Exploder](https://songexploder.net/). The scheduled news job reads these feeds every 2–12 hours.
 Research shows up to 60 items per source from the past 30 days, or 180 days for Song Exploder, as available.
 Name matches are leads to check. The research panel never adds claims to a draft.
+
+### Scroll your clips full screen
+
+**Post from Archive → Scroll full screen** plays one clip per swipe, best first, with nights and artists spread apart.
+**Use this** opens the whole card over it (artist, song, trimming, text, captions, saving); closing it puts you back on
+the same clip. Swiping past a clip sends it to the back of the line. **Reconsider** goes to the next one but keeps this
+clip's place, **Not this** hides it for a week, and **Save** keeps it under Saved. The menu at the top switches between
+all clips, My edits and Saved. New footage joins by itself once it's imported, ahead of clips you've already passed.
 
 ### Reuse your own edits
 

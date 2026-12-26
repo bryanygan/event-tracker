@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type ArtistSuggestion, type ClipActionKind, type ClipCard, type Picks, type PicksView, type Research, type SongRelation,
          type SongSuggestion } from '../api'
 import ClipTimeline from './ClipTimeline'
+import { key, loadEdits, nextToast, STORE, storeEdits, ToastBar, type Edits, type Toast } from './clipShared'
+import ScrollFeed, { EDIT_HASH, FEED_HASH } from './ScrollFeed'
 
 // Post from Archive: open, play, adjust, copy, save the clip. Built for one hand on a phone.
 // Your edits (range, chosen lines) survive a trip to TikTok and back: they're kept on this device per moment.
@@ -10,23 +12,6 @@ const fmt = (ms: number) => {
   const s = ms / 1000
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${(s % 60).toFixed(1).padStart(4, '0')}`
 }
-const key = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`)
-const STORE = 'post-from-archive:'
-
-type Edits = { start: number; end: number; overlay: number; description: number }
-function loadEdits(c: ClipCard): Edits {
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORE + c.moment_id) ?? 'null')
-    if (saved && saved.end <= c.duration_ms) return saved
-  } catch { /* ignore */ }
-  const s = c.saved
-  return { start: s?.start_ms ?? c.start_ms, end: s?.end_ms ?? c.end_ms,
-           overlay: Math.max(0, c.overlays.findIndex((o) => o.text === s?.overlay)),
-           description: Math.max(0, c.descriptions.indexOf(s?.description ?? '')) }
-}
-
-type Toast = { text: string; undo?: () => void }
-
 // Mount the regular editor only after a choice. A match by itself never counts as a view.
 export function RelatedFootage({ clips, reload }: { clips: Research['clips']; reload: () => void }) {
   const [selected, setSelected] = useState<number | null>(null)
@@ -47,7 +32,7 @@ export function RelatedFootage({ clips, reload }: { clips: Research['clips']; re
     {card && <div className="post-archive">
       <Card key={card.moment_id} card={card} active sound={sound} setSound={setSound} onActive={() => {}}
             reload={reload} say={setToast} />
-      {toast && <p role="status">{toast.text} {toast.undo && <button onClick={() => { toast.undo?.(); setToast(null) }}>Undo</button>}</p>}
+      {toast && <p role="status">{toast.text} {toast.undo && <button onClick={() => { toast.undo?.(); setToast(null) }}>{toast.label ?? 'Undo'}</button>}</p>}
     </div>}
   </>
 }
@@ -61,6 +46,21 @@ export default function PostView() {
   const [sound, setSound] = useState(false)
   const [active, setActive] = useState<number | null>(null)
 
+  // the full-screen feed lives in the address (#post/scroll), so the phone's back gesture closes it and a page iPhone
+  // reloaded while you were in TikTok opens where you were
+  const [hash, setHash] = useState(window.location.hash)
+  useEffect(() => {
+    const sync = () => setHash(window.location.hash)
+    window.addEventListener('popstate', sync)
+    return () => window.removeEventListener('popstate', sync)
+  }, [])
+  const open = (h: string) => { history.pushState({ inApp: true }, '', h); setHash(h) }
+  const close = (to: string) => {
+    if (history.state?.inApp) history.back()
+    else { history.replaceState(null, '', to); setHash(to) }
+  }
+  const scrolling = hash === FEED_HASH || hash === EDIT_HASH
+
   const latest = useRef(0)
   const grew = useRef(false)
   const load = useCallback(async (v = view) => {
@@ -72,20 +72,25 @@ export default function PostView() {
       if (turn === latest.current) setData(d)
     } catch (e) { if (turn === latest.current) setError((e as Error).message) }
   }, [view])
-  useEffect(() => { load() }, [load])
+  // back from the feed: load afresh, since cards keep what they were first given
+  useEffect(() => { if (scrolling) setData(null); else load() }, [load, scrolling])
 
   // back from another app: put you on the card you were on
   useEffect(() => {
     if (!data || grew.current) { grew.current = false; return }
-    // open on a card: the one you were on (back from TikTok or Photos), else the first
+    // open on the card you were on (back from TikTok or Photos); the first one is already in view, below the buttons
     const last = Number(sessionStorage.getItem(STORE + 'active'))
-    const el = (last && document.getElementById(`clip-${last}`)) || document.querySelector('.clip-card')
-    el?.scrollIntoView({ block: 'start' })
+    if (!last || last === data.cards[0]?.moment_id) return
+    document.getElementById(`clip-${last}`)?.scrollIntoView({ block: 'start' })
   }, [data])
 
   const more = async () => {
+    const turn = ++latest.current
     setBusy(true)
-    try { setData(await api.morePicks()); window.scrollTo({ top: 0 }) } catch (e) { setError((e as Error).message) }
+    try {
+      const next = await api.morePicks()
+      if (turn === latest.current) { sessionStorage.removeItem(STORE + 'active'); setData(next); window.scrollTo({ top: 0 }) }
+    } catch (e) { if (turn === latest.current) setError((e as Error).message) }
     setBusy(false)
   }
 
@@ -105,10 +110,16 @@ export default function PostView() {
     setBusy(false)
   }
 
-  const say = (t: Toast) => { setToast(t); window.setTimeout(() => setToast((x) => (x === t ? null : x)), 6000) }
+  const say = (t: Toast) => {
+    setToast((x) => nextToast(x, t))
+    if (!t.keep) window.setTimeout(() => setToast((x) => (x === t ? null : x)), 6000)
+  }
 
+  if (scrolling) return <ScrollFeed editing={hash === EDIT_HASH} onEdit={() => open(EDIT_HASH)}
+                                    onCloseEdit={() => close(FEED_HASH)} onClose={() => close('#post')} />
   return (
     <div className="post-archive">
+      <button className="feed-open" onClick={() => open(FEED_HASH)}>▶ Scroll full screen</button>
       <div className="toolbar post-toolbar">
         <div className="seg" role="tablist">
           {(['today', 'saved', 'edits'] as const).map((v) => (
@@ -129,12 +140,7 @@ export default function PostView() {
       ))}
       {view === 'edits' && data?.more && (
         <button onClick={showMore} disabled={busy}>{busy ? 'Loading…' : 'Show more edits'}</button>)}
-      {toast && (
-        <div className="toast" role="status">
-          {toast.text}
-          {toast.undo && <button className="link" onClick={() => { toast.undo?.(); setToast(null) }}>Undo</button>}
-        </div>
-      )}
+      {toast && <ToastBar toast={toast} clear={() => setToast(null)} />}
     </div>
   )
 }
@@ -239,11 +245,12 @@ const mb = (b: number) => (b / 1e6).toFixed(b < 1e7 ? 1 : 0)
 type SaveState = { stage: 'wait' | 'cut' | 'download' | 'ready'; progress: number; eta: number | null; note?: string
   file?: File }
 
-function Card({ card: initial, active, sound, setSound, onActive, say, reload }: {
+export function Card({ card: initial, active, sound, setSound, onActive, say, reload, onCard }: {
   card: ClipCard; active: boolean; sound: boolean; setSound: (b: boolean) => void
   onActive: () => void; say: (t: Toast) => void; reload: () => void
+  onCard?: (momentId: number, part: Partial<ClipCard>) => void  // the feed keeps its copy in step with this one
 }) {
-  const [c, setCard] = useState(initial)  // replaced when you say who's in it (new facts, new captions)
+  const [c, setLocal] = useState(initial)  // replaced when you say who's in it (new facts, new captions)
   const [who, setWho] = useState(false)
   const [pending, setPending] = useState<string | null>(null)  // the chip you just tapped, until it's saved
   const [addingSong, setAddingSong] = useState(false)
@@ -257,6 +264,17 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
   const [playing, setPlaying] = useState(false)
   const [manual, setManual] = useState('')  // clipboard refused: show the text to select by hand
   const [now, setNow] = useState(0)
+  const onCardRef = useRef(onCard)
+  onCardRef.current = onCard
+  // straight from each answer, not from an effect: the feed must hear it even if this card has been closed since
+  const setCard = (next: ClipCard) => { setLocal(next); onCardRef.current?.(next.moment_id, next) }
+  const setDecision = (d: Pick<ClipCard, 'state' | 'saved'>) => {
+    setState(d.state)
+    onCardRef.current?.(c.moment_id, { state: d.state, saved: d.saved })
+  }
+  const deciding = useRef(false)                   // one tap at a time
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const box = useRef<HTMLDivElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const viewed = useRef(false)
@@ -266,7 +284,7 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
   const onActiveRef = useRef(onActive)
   onActiveRef.current = onActive
 
-  useEffect(() => { localStorage.setItem(STORE + c.moment_id, JSON.stringify(e)) }, [c.moment_id, e])
+  useEffect(() => { storeEdits(c, e) }, [c, e])
 
   // play only the card in view; pause it when it leaves
   useEffect(() => {
@@ -430,12 +448,17 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
     catch { setManual(text) }
   }
   const record = async (action: ClipActionKind, label: string) => {
+    if (deciding.current) return
+    deciding.current = true
     try {
       const row = await api.clipAction(c.moment_id, { action, start_ms: e.start, end_ms: e.end, overlay,
                                                         description, request_key: key() })
-      setState(action === 'viewed' ? state : action)
-      say({ text: label, undo: async () => { await api.undoClipAction(row.id); setState(null); reload() } })
+      setDecision(row)
+      say({ text: label, undo: async () => {
+        try { setDecision(await api.undoClipAction(row.id)); reload() } catch (err) { say({ text: (err as Error).message }) }
+      } })
     } catch (err) { say({ text: (err as Error).message }) }
+    deciding.current = false
   }
   const share = async (file: File) => {
     try {
@@ -443,7 +466,10 @@ function Card({ card: initial, active, sound, setSound, onActive, say, reload }:
       setSave(null)
     } catch (err) {
       // iPhone only opens the share sheet straight from a tap: after a long cut, ask for one
-      if ((err as DOMException).name === 'NotAllowedError') setSave({ stage: 'ready', progress: 1, eta: null, file })
+      if ((err as DOMException).name === 'NotAllowedError') {
+        if (mounted.current) setSave({ stage: 'ready', progress: 1, eta: null, file })
+        else say({ text: 'Your clip is ready.', label: 'Save to Photos', undo: () => share(file), keep: true })
+      }
       else setSave(null)  // you closed the sheet
     }
   }

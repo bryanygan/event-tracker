@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, STATIC, type Story, type StoryArtist, type StoryFeedback } from '../api'
+import { useLatest } from '../hooks'
 import { fmtWhen } from '../App'
 import { TrendPills } from './TrendNotes'
 
@@ -37,7 +38,8 @@ export default function StoriesList({ refreshKey, days, origin, onQueued }: {
   const [open, setOpen] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const load = () => api.stories(days, origin, sort).then(setStories).catch((e) => setError(String(e)))
+  const latest = useLatest()
+  const load = () => latest(api.stories(days, origin, sort), (s) => { setStories(s); setError(null) }, (e) => setError(String(e)))
   useEffect(() => { load() }, [days, origin, sort, refreshKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const act = async (fn: () => Promise<unknown>) => {
@@ -59,12 +61,12 @@ export default function StoriesList({ refreshKey, days, origin, onQueued }: {
   return (
     <>
       <div className="toolbar">
-        <input placeholder="Search stories or artists" value={q} onChange={(e) => setQ(e.target.value)} />
-        <select value={type} onChange={(e) => setType(e.target.value)}>
+        <input type="search" aria-label="Search stories" placeholder="Search stories or artists" value={q} onChange={(e) => setQ(e.target.value)} />
+        <select aria-label="Kind of story" value={type} onChange={(e) => setType(e.target.value)}>
           <option value="">All kinds</option>
           {types.map((t) => <option key={t} value={t}>{TYPE_LABEL[t] ?? t}</option>)}
         </select>
-        <select value={sort} onChange={(e) => setSort(e.target.value as 'score' | 'recent')}>
+        <select aria-label="Order" value={sort} onChange={(e) => setSort(e.target.value as 'score' | 'recent')}>
           <option value="score">Best first</option>
           <option value="recent">Newest first</option>
         </select>

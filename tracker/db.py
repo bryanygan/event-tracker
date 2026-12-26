@@ -828,12 +828,27 @@ _BACKFILL = {
 }
 
 
-def _migrate(conn: sqlite3.Connection) -> None:
+def _missing_columns(conn: sqlite3.Connection) -> list[tuple[str, str, str]]:
+    out = []
     for table, cols in _ADDED_COLUMNS.items():
         have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
-        for col, typ in cols.items():
-            if col not in have:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
-                if (table, col) in _BACKFILL:
-                    conn.execute(_BACKFILL[(table, col)])
+        out += [(table, col, typ) for col, typ in cols.items() if col not in have]
+    return out
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    if not _missing_columns(conn):
+        return
+    # The dashboard and the scheduled run can both open the database right after an update: take the write lock,
+    # then look again, or the slower one fails with "duplicate column name".
     conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for table, col, typ in _missing_columns(conn):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+            if (table, col) in _BACKFILL:
+                conn.execute(_BACKFILL[(table, col)])
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise

@@ -357,3 +357,9 @@
 - **Scrubbing the number isn't scrubbing the fact** (2026-12-26): the public showcase removed play counts but kept "in your rotation" and
   "Core watchlist artist", which still named the artists. The score parts that carry taste (`local`, `relevance`, `search`) are now
   dropped whole, and the leak scan refuses those phrases.
+- **Scroll snap follows the slide it's on** (2026-12-26): add slides above the snapped one and the browser stays with it, so a "Loading"
+  slide at the end left the feed opened on the last slide. Keep placeholders out of the snap container.
+- **An idea that stops being detected is never refreshed** (2026-12-26): `save_alerts` only sees what this run raised, so a roundup or new
+  tour kept recommending a cancelled show. `retire_cancelled` handles the ones left behind.
+- `finish_run` commits. In an `except` block, roll back first or the half-written work is saved with it.
+- zsh doesn't split an unquoted variable into words: `pytest $OPTS` passes one argument, and pytest reports "no tests ran". Read the count.

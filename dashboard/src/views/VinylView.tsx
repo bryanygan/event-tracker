@@ -98,8 +98,8 @@ export default function VinylView({ refreshKey, busy, job, onJob, onChange }: Pr
 
       <h2 className="section-title">Your collection</h2>
       <div className="toolbar">
-        <input type="search" placeholder="Search artist, album, pressing or style" value={q} onChange={(e) => setQ(e.target.value)} />
-        <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+        <input type="search" aria-label="Search records" placeholder="Search artist, album, pressing or style" value={q} onChange={(e) => setQ(e.target.value)} />
+        <select aria-label="Order" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
           {SORTS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
         </select>
         <span className="muted small">{shown.length} records</span>

@@ -10,7 +10,7 @@ const QUESTIONS: Record<string, string> = {
   Interviews: 'What did the artist say that changes how you hear the record?',
 }
 
-export default function ResearchPanel({ alertId }: { alertId?: number }) {
+export default function ResearchPanel({ alertId, refreshKey }: { alertId?: number; refreshKey?: number }) {
   const [data, setData] = useState<Research | null>(null)
   const [error, setError] = useState('')
   const [version, setVersion] = useState(0)
@@ -20,10 +20,10 @@ export default function ResearchPanel({ alertId }: { alertId?: number }) {
   const reload = () => { setError(''); setVersion((v) => v + 1) }
   useEffect(() => {
     let current = true
-    api.research(alertId).then((result) => { if (current) setData(result) })
+    api.research(alertId).then((result) => { if (current) { setData(result); setError('') } })
       .catch((e) => { if (current) setError(String(e)) })
     return () => { current = false }
-  }, [alertId, version])
+  }, [alertId, version, refreshKey])
   if (error) return <p role="alert" className="warn">{error} <button onClick={reload}>Retry</button></p>
   if (!data) return <p role="status">Looking through saved material…</p>
   const shown = data.reading.filter((r) => (!focus || focus === r.focus) &&

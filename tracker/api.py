@@ -34,6 +34,12 @@ log = logging.getLogger(__name__)
 app = FastAPI(title="Philly Events Tracker")
 
 
+@app.exception_handler(OverflowError)
+def _number_too_big(_request, _exc):
+    """A number SQLite or a date can't hold (an id with 20 digits, days=10**9): a bad request, not a crash."""
+    return JSONResponse({"detail": "that number is too large"}, status_code=400)
+
+
 def _log_to_file() -> None:
     """The dashboard runs windowless (pythonw): keep the tracker's warnings in logs/api.log (a cut that fell back to
     software, a fetch that failed), or they're lost."""
@@ -193,7 +199,7 @@ def source_health(c=Depends(get_db)):
 
 
 @app.get("/api/alerts")
-def list_alerts(status: str = "open", limit: int = 100, kind: str = "", ids: str = "", c=Depends(get_db)):
+def list_alerts(status: str = "open", limit: int = 1000, kind: str = "", ids: str = "", c=Depends(get_db)):
     """Ideas for the Alerts tab. Vinyl ideas live on the Vinyl tab, recaps on the Recaps tab and archive ideas (your
     footage) on What to post: they're left out unless kind=vinyl / recap / archive. kind=any is every idea. `ids`
     (comma-separated): just these, of any kind, for "What to post" and Recaps, which open whichever cards they list."""
@@ -641,9 +647,9 @@ EVENT_KINDS = {"music": scoring.is_music, "sports": scoring.is_game, "comedy": s
 
 
 @app.get("/api/events")
-def list_events(q: str = "", genre: str = "", kind: str = "", days: int = 60, limit: int = 300, c=Depends(get_db)):
+def list_events(q: str = "", genre: str = "", kind: str = "", days: int = 60, limit: int = 2000, c=Depends(get_db)):
     today = datetime.now(ZoneInfo(config.TIMEZONE)).date()
-    end = (today.fromordinal(today.toordinal() + days)).isoformat()
+    end = (today + timedelta(days=max(0, min(days, 40_000)))).isoformat()
     rows = upcoming_events(c, today.isoformat())
     if q.strip():  # a search looks at every upcoming date, not just the next `days`
         rows = [e for e in rows if search.matches(e, q)]
@@ -769,7 +775,7 @@ class ClipRange(BaseModel):
 
 
 class ClipAction(ClipRange):
-    action: str                  # viewed, saved, skipped, posted
+    action: str                  # viewed, swiped, saved, skipped, posted
     overlay: str | None = None
     description: str | None = None
     post_url: str | None = None
@@ -807,6 +813,27 @@ def archive_picks(view: str = "today", after: int | None = None, c=Depends(get_d
 @app.post("/api/archive/picks/next")
 def archive_more_picks(c=Depends(get_db)):
     return clips.more(c)
+
+
+@app.get("/api/archive/feed")
+def archive_feed(view: str = "all", c=Depends(get_db)):
+    """The full-screen feed's order (moment ids); its cards come from /api/archive/feed/cards."""
+    if view not in clips.FEED_VIEWS:
+        raise HTTPException(400, "view is all, edits or saved")
+    return clips.feed(c, view)
+
+
+@app.get("/api/archive/feed/cards")
+def archive_feed_cards(ids: str, view: str = "all", c=Depends(get_db)):
+    if view not in clips.FEED_VIEWS:
+        raise HTTPException(400, "view is all, edits or saved")
+    try:
+        wanted = [int(i) for i in ids.split(",")]
+    except ValueError:
+        raise HTTPException(400, "ids are numbers separated by commas")
+    if len(wanted) > 20:
+        raise HTTPException(400, "at most 20 cards at a time")
+    return clips.feed_cards(c, wanted, view)
 
 
 @app.get("/api/archive/media/{rendition_id}/{kind}")

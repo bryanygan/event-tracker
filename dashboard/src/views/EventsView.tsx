@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, type EventKind, type EventRow } from '../api'
+import { api, priceRange, type EventKind, type EventRow } from '../api'
+import { useLatest } from '../hooks'
 import ManualEvents from './ManualEvents'
 
 const KINDS: [EventKind, string][] = [['', 'All kinds'], ['music', 'Concerts'], ['sports', 'Games'],
   ['comedy', 'Comedy'], ['local', 'Markets, festivals & more']]
 // Where a non-Ticketmaster listing came from (provenance, P2-14)
 const SOURCE_LABEL: Record<string, string> = { ccd: 'Center City District', drwc: 'Delaware River Waterfront',
-  manual: 'added by you' }
+  manual: 'you' }
 
 // Where a genre came from (tracker/genres.py); shown as a tooltip, with ≈ for name-matched guesses
 const GENRE_SOURCE: Record<string, string> = {
@@ -31,6 +32,9 @@ export default function EventsView({ refreshKey }: { refreshKey: number }) {
   const [genres, setGenres] = useState<string[]>([])
   const [events, setEvents] = useState<EventRow[] | null>(null)
 
+  const latest = useLatest()
+  const [error, setError] = useState('')
+  const [retry, setRetry] = useState(0)
   const searchBox = useRef<HTMLInputElement>(null)
 
   useEffect(() => { api.genres().then(setGenres) }, [refreshKey])
@@ -46,9 +50,10 @@ export default function EventsView({ refreshKey }: { refreshKey: number }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   useEffect(() => {
-    const t = setTimeout(() => api.events({ q, genre, kind, days }).then(setEvents), 200) // debounce typing
+    const t = setTimeout(() => latest(api.events({ q, genre, kind, days }), // debounce typing
+      (rows) => { setEvents(rows); setError('') }, (e) => setError(String((e as Error).message))), 200)
     return () => clearTimeout(t)
-  }, [q, genre, kind, days, refreshKey, added])
+  }, [q, genre, kind, days, refreshKey, added, retry, latest])
 
   const searching = q.trim() !== ''
   const newCutoff = Date.now() - 3 * 24 * 3600 * 1000
@@ -57,17 +62,17 @@ export default function EventsView({ refreshKey }: { refreshKey: number }) {
     <>
       <ManualEvents onChange={() => setAdded((n) => n + 1)} />
       <div className="toolbar">
-        <input ref={searchBox} type="search" className="event-search" placeholder="Search artist, venue or genre  ( / )"
+        <input ref={searchBox} type="search" aria-label="Search events" className="event-search" placeholder="Search artist, venue or genre  ( / )"
           title="Every word has to match; searches all upcoming dates" value={q} onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Escape') setQ('') }} />
-        <select value={kind} onChange={(e) => setKind(e.target.value as EventKind)}>
+        <select aria-label="Kind of event" value={kind} onChange={(e) => setKind(e.target.value as EventKind)}>
           {KINDS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
         </select>
-        <select value={genre} onChange={(e) => setGenre(e.target.value)}>
+        <select aria-label="Genre" value={genre} onChange={(e) => setGenre(e.target.value)}>
           <option value="">All genres</option>
           {genres.map((g) => <option key={g}>{g}</option>)}
         </select>
-        <select value={searching ? 'all' : days} disabled={searching} title={searching ? 'A search covers every upcoming date' : ''}
+        <select aria-label="Dates" value={searching ? 'all' : days} disabled={searching} title={searching ? 'A search covers every upcoming date' : ''}
           onChange={(e) => setDays(Number(e.target.value))}>
           {searching && <option value="all">All upcoming dates</option>}
           {[7, 14, 30, 60, 120, 240].map((d) => <option key={d} value={d}>Next {d} days</option>)}
@@ -75,6 +80,7 @@ export default function EventsView({ refreshKey }: { refreshKey: number }) {
         <label className="small"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> 🎧 artists I listen to</label>
         <span className="muted small">{searching ? `${shown.length} ${shown.length === 1 ? 'match' : 'matches'}` : `${shown.length} events`}</span>
       </div>
+      {error && <div role="alert" className="warn">Couldn't load events. {error} <button onClick={() => setRetry(retry + 1)}>Retry</button></div>}
       <div className="table-wrap">
         <table className="events">
           <thead>
@@ -95,7 +101,7 @@ export default function EventsView({ refreshKey }: { refreshKey: number }) {
                   {(e.genre_source === 'tm_search' || e.genre_source === 'deezer') && e.genre ? <span className="muted">≈ </span> : null}
                   {e.genre}{e.subgenre ? <span className="muted small"> · {e.subgenre}</span> : null}
                 </td>
-                <td className="nowrap">{e.price_min === 0 && !e.price_max ? (e.segment === 'Experience' ? 'Free' : '') : e.price_min != null ? `$${e.price_min}${e.price_max && e.price_max !== e.price_min ? `–${e.price_max}` : ''}` : ''}</td>
+                <td className="nowrap">{e.price_min === 0 && !e.price_max ? (e.segment === 'Experience' ? 'Free' : '') : priceRange(e.price_min, e.price_max)}</td>
                 <td className="nowrap">{e.fans != null ? fmtFans(e.fans) : ''}</td>
                 <td className="nowrap" title={e.niche ? 'in your genre lane' : ''}>{e.my_plays ? e.my_plays : e.niche ? '·' : ''}</td>
                 <td>{Math.round(e.score)}</td>

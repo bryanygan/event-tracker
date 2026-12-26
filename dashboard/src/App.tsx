@@ -17,19 +17,48 @@ type Tab = 'queue' | 'post' | 'recaps' | 'calendar' | 'alerts' | 'posts' | 'show
 // My shows and Post from Archive (your concert footage) are local only: never in the public snapshot.
 const TABS: Tab[] = ['queue', 'post', 'recaps', 'alerts', 'posts', 'shows', 'events', 'runs', 'calendar', 'news', 'vinyl']
 
+const tabFromHash = () => TABS.find((t) => `#${t}` === window.location.hash || window.location.hash.startsWith(`#${t}/`)) ?? 'queue'
+
 export default function App() {
   // The tab lives in the URL hash (#alerts), so a tab can be bookmarked on the phone
-  const [tab, setTabState] = useState<Tab>(() => TABS.find((t) => `#${t}` === window.location.hash || window.location.hash.startsWith(`#${t}/`)) ?? 'queue')
+  const [tab, setTabState] = useState<Tab>(tabFromHash)
   const setTab = (t: Tab) => { setTabState(t); history.replaceState(null, '', t === 'queue' ? location.pathname + location.search : `#${t}`) }
   const [summary, setSummary] = useState<Summary | null>(null)
   const [job, setJob] = useState<Job | null>(null)
   const [refreshKey, setRefreshKey] = useState(0) // bump to make views reload
   const [error, setError] = useState<string | null>(null)
+  const [failed, setFailed] = useState('') // a tap or a load that failed and that no view reported itself
 
   const refresh = useCallback(() => {
-    api.summary().then(setSummary).catch((e) => setError(String(e)))
+    api.summary().then((s) => { setSummary(s); setError(null) }).catch((e) => setError(String(e)))
     setRefreshKey((k) => k + 1)
   }, [])
+
+  useEffect(() => { // a bookmark or link to another tab, opened while the page is already open
+    const sync = () => setTabState(tabFromHash())
+    window.addEventListener('hashchange', sync)
+    return () => window.removeEventListener('hashchange', sync)
+  }, [])
+
+  // Nothing fails silently: whatever a view doesn't handle ends up in the bar at the bottom of the screen
+  useEffect(() => {
+    const report = (e: PromiseRejectionEvent) => {
+      if (e.reason instanceof DOMException) return // a video that was paused before it started, a cancelled request
+      setFailed(String((e.reason as Error)?.message ?? e.reason))
+    }
+    window.addEventListener('unhandledrejection', report)
+    return () => window.removeEventListener('unhandledrejection', report)
+  }, [])
+
+  useEffect(() => { // back to a page left open for a while: it may be showing yesterday
+    let left = 0
+    const seen = () => {
+      if (document.hidden) left = Date.now()
+      else if (left && Date.now() - left > 5 * 60e3) refresh()
+    }
+    document.addEventListener('visibilitychange', seen)
+    return () => document.removeEventListener('visibilitychange', seen)
+  }, [refresh])
 
   useEffect(() => { api.summary().then(setSummary).catch((e) => setError(String(e))) }, [])
 
@@ -42,6 +71,7 @@ export default function App() {
       api.job().then((j) => {
         setJob(j)
         const key = `${j.started}|${j.finished}`
+        if (j.running) lastFinished ??= '' // opened mid-job: its end counts as new
         if (lastFinished !== undefined && !j.running && key !== lastFinished) refresh()
         if (!j.running) lastFinished = key
       }).catch(() => {})
@@ -167,6 +197,11 @@ export default function App() {
         {tab === 'news' && <NewsView refreshKey={refreshKey} />}
         {tab === 'vinyl' && <VinylView refreshKey={refreshKey} busy={!!job?.running} job={job} onJob={setJob} onChange={refresh} />}
       </main>
+      {failed && <div className="fail-bar" role="alert">
+        <span>That didn't work: {failed}</span>
+        <button onClick={() => { setFailed(''); refresh() }}>Reload</button>
+        <button className="ghost" onClick={() => setFailed('')} aria-label="Dismiss">✕</button>
+      </div>}
     </div>
   )
 }

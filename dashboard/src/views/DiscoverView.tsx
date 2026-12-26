@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, STATIC, type Candidate, type DiscoverAction, type DiscoverList } from '../api'
+import { useLatest } from '../hooks'
 import { fmtWhen } from '../App'
 
 // Discover (tracker/discovery.py, roadmap M7, experimental): artists you don't follow yet, each with the evidence that
@@ -18,7 +19,8 @@ export default function DiscoverView({ refreshKey, onQueued }: { refreshKey: num
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  const load = () => api.discover(status).then(setData).catch((e) => setError(String(e)))
+  const latest = useLatest()
+  const load = () => latest(api.discover(status), (d) => { setData(d); setError(null) }, (e) => setError(String(e)))
   useEffect(() => { load() }, [status, refreshKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = useMemo(() => {
@@ -52,10 +54,10 @@ export default function DiscoverView({ refreshKey, onQueued }: { refreshKey: num
       {error && <div className="banner error">{error}</div>}
       {notice && <div className="draft-done" role="status">✓ {notice}</div>}
       <div className="toolbar">
-        <select value={status} onChange={(e) => { setStatus(e.target.value as Candidate['status']); setPicked([]) }}>
+        <select aria-label="Status" value={status} onChange={(e) => { setStatus(e.target.value as Candidate['status']); setPicked([]) }}>
           {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
-        <input placeholder="Search artists, tags or similar-to" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" aria-label="Search artists" placeholder="Search artists, tags or similar-to" value={q} onChange={(e) => setQ(e.target.value)} />
         <label className="small" title="Only artists growing on two signals (experimental)">
           <input type="checkbox" style={{ width: 'auto' }} checked={breakoutOnly} onChange={(e) => setBreakoutOnly(e.target.checked)} /> Breakout only
         </label>

@@ -68,6 +68,7 @@ export default function QueueView({ refreshKey, busy, job, summary, onJob, onCha
   const [series, setSeries] = useState('')
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(PAGE)
+  const [kept, setKept] = useState<{ filter: Filter; ids: number[] }>({ filter: 'active', ids: [] }) // drafted here just now
   useEffect(() => {
     let current = true
     api.queue(section).then((q) => { if (current) setQueue(q) }).catch((e) => { if (current) setError(String(e)) })
@@ -82,7 +83,8 @@ export default function QueueView({ refreshKey, busy, job, summary, onJob, onCha
     && (!query.trim() || matchesFields([i.title, i.note, i.draft?.hook, i.series, KIND_LABEL[i.kind],
       ...(i.search_fields ?? i.links.map((l) => l.label)), ...(i.video_formats ?? [])], query)))
   const pool = matches.filter((i) => !series || fits(i, series))
-  const shown = pool.filter(FILTERS[filter])
+  // drafting an idea moves it out of "New ideas": keep its card, with the new draft, until you change the filter
+  const shown = pool.filter((i) => FILTERS[filter](i) || (active(i) && kept.filter === filter && kept.ids.includes(i.alert_id)))
   const page = shown.slice(0, limit)
   // The full cards (facts, angles, drafts) of just the ideas on screen, so "Facts & draft" works on every one
   const ids = page.map((i) => i.alert_id).join(',')
@@ -172,7 +174,7 @@ export default function QueueView({ refreshKey, busy, job, summary, onJob, onCha
                    series={series} knownSeries={Object.keys(library)}
                    format={format || i.video_formats?.find((f) => library[series]?.angles.includes(f)) || ''}
                    recapLabel={i.recap_type ? queue.recap_types?.[i.recap_type] : undefined}
-                   onJob={onJob} onChange={onChange} />
+                   onJob={(j) => { setKept((k) => ({ filter, ids: [...(k.filter === filter ? k.ids : []), i.alert_id] })); onJob(j) }} onChange={onChange} />
       ))}
       {shown.length > limit && (
         <button className="ghost" onClick={() => setLimit(limit + PAGE)}>Show {Math.min(PAGE, shown.length - limit)} more of {shown.length - limit}</button>

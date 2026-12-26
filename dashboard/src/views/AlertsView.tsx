@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, STATIC, type Alert, type Angle, type ContextUsage, type Draft, type Job, type MusicNewsItem, type RedraftRequest, type ShowFacts,
   type WebContext } from '../api'
 import { fmtWhen } from '../App'
+import { useLatest } from '../hooks'
 import { PostForm } from './PostsView'
 import { RedraftForm } from './RedraftForm'
 import PostersPanel from './PostersPanel'
@@ -56,22 +57,26 @@ export default function AlertsView({ refreshKey, busy, job, onJob, onChange }: P
   const [kind, setKind] = useState<Alert['kind'] | ''>('')
   const [alerts, setAlerts] = useState<Alert[] | null>(null)
 
-  const load = () => api.alerts(filter).then(setAlerts)
+  const [error, setError] = useState('')
+  const latest = useLatest()
+  const load = () => latest(api.alerts(filter), (a) => { setAlerts(a); setError('') }, (e) => setError(String((e as Error).message)))
   useEffect(() => { load() }, [filter, refreshKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!alerts) return <p className="muted">Loading…</p>
+  const problem = error && <div role="alert" className="warn">Couldn't load ideas. {error} <button onClick={load}>Retry</button></div>
+  if (!alerts) return problem || <p className="muted">Loading…</p>
   const shown = alerts.filter((a) => !kind || a.kind === kind)
 
   return (
     <>
+      {problem}
       <div className="toolbar">
         {!STATIC && (  // the snapshot only contains open alerts
-          <select value={filter} onChange={(e) => setFilter(e.target.value as 'open' | 'dismissed')}>
+          <select aria-label="Status" value={filter} onChange={(e) => setFilter(e.target.value as 'open' | 'dismissed')}>
             <option value="open">Open</option>
             <option value="dismissed">Dismissed</option>
           </select>
         )}
-        <select value={kind} onChange={(e) => setKind(e.target.value as Alert['kind'] | '')}>
+        <select aria-label="Type" value={kind} onChange={(e) => setKind(e.target.value as Alert['kind'] | '')}>
           <option value="">All types</option>
           {Object.entries(KIND_LABEL).filter(([k]) => k !== 'vinyl' && k !== 'recap' && k !== 'archive').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
@@ -424,6 +429,12 @@ function DraftView({ draft, alertId, onChange }: { draft: Draft; alertId: number
   const [logging, setLogging] = useState(false)
   const original = { hook: draft.hook, script: draft.script, caption: draft.caption, hashtags: draft.hashtags }
   const [fields, setFields] = useState(original)
+  const [before, setBefore] = useState(original) // the text when you tapped Edit: only what you change is saved
+  // the draft was edited on another device: show its text, unless you're in the middle of an edit here
+  useEffect(() => {
+    if (!editing) setFields({ hook: draft.hook, script: draft.script, caption: draft.caption, hashtags: draft.hashtags })
+  }, [draft.hook, draft.script, draft.caption, draft.hashtags]) // eslint-disable-line react-hooks/exhaustive-deps
+  const startEdit = () => { setBefore(fields); setEditing(true) }
   const scriptRef = useRef<HTMLTextAreaElement>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
@@ -431,7 +442,7 @@ function DraftView({ draft, alertId, onChange }: { draft: Draft; alertId: number
   const needsTake = /^YOUR TAKE:.*$/m.test(fields.script)
   const seconds = Math.round(spoken.trim().split(/\s+/).length / 2.5)
   const addTake = () => {
-    setEditing(true)
+    startEdit()
     requestAnimationFrame(() => {
       const field = scriptRef.current
       const hint = field?.value.match(/^YOUR TAKE:.*$/m)
@@ -446,7 +457,10 @@ function DraftView({ draft, alertId, onChange }: { draft: Draft; alertId: number
     setSaving(true)
     setSaveError('')
     try {
-      await api.updateDraft(draft.id, fields)
+      const changed = Object.fromEntries((Object.keys(fields) as (keyof typeof fields)[])
+        .filter((k) => fields[k] !== before[k]).map((k) => [k, fields[k]]))
+      if (Object.keys(changed).length) await api.updateDraft(draft.id, changed)
+      setFields({ ...original, ...changed })
       setEditing(false)
       onChange()
     } catch (e) { setSaveError(String(e)) } finally { setSaving(false) }
@@ -515,8 +529,8 @@ function DraftView({ draft, alertId, onChange }: { draft: Draft; alertId: number
         {STATIC ? <span className="pill">{STATUS_LABEL[draft.status]}</span> : <>
           {editing
             ? editActions
-            : <button className="ghost" onClick={() => setEditing(true)}>Edit</button>}
-          <select value={draft.status} onChange={(e) => setStatus(e.target.value as Draft['status'])}>
+            : <button className="ghost" onClick={startEdit}>Edit</button>}
+          <select aria-label="Draft status" value={draft.status} onChange={(e) => setStatus(e.target.value as Draft['status'])}>
             {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
           {!logging && <button className="ghost" onClick={() => setLogging(true)}>Log as posted</button>}

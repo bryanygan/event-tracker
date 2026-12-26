@@ -584,3 +584,23 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 - `feature/lastfm-hopes`: one more call per artist (`artist.getTopTracks`, 1000 songs). Songs fans ask for now rank first more
   often, since both signals agree. Merged and deployed the same day; the PC's `live_catalog` rows were
   cleared so no artist keeps ListenBrainz counts from the cache.
+
+## 2026-12-26 — Full-screen feed for Post from Archive
+
+- `feature/archive-scroll`: `clips.feed` / `feed_cards`, `/api/archive/feed`, `ScrollFeed.tsx`. The regular `Card` is the edit panel.
+- Checked with made-up clips in Chromium (phone and desktop width) and in WebKit with an 1,100-clip feed. Not yet tried on a real iPhone.
+- The user asked to be reminded to add storage to the mini PC (598 videos wait on it).
+- Reviewed by three models separately (Astra, Opus, Helium). Fixed: an import circle between `PostView` and `ScrollFeed`, stale Saved state
+  after re-saving or undoing, sound on the third video, quick and failed swipes, slow "Not this", posted clips returning after a
+  newer analysis, captions changing after a reload, a finished video lost by closing the panel, focus. Not done: `viewport-fit=cover`
+  (without it Safari already keeps the page inside the safe area).
+
+## 2026-12-26 — Fixes from the whole-site review
+
+- `fix/site-review` (on top of `feature/archive-scroll`), from the same three models reviewing the rest of the site. Each finding was
+  checked against the code first.
+- Pipeline: cancelled and postponed shows leave every "go see this" idea (`detectors.retire_cancelled`); a failed run is rolled back and
+  its new shows are raised by the next run; sale windows say which show they're for; two programs can migrate the database at once.
+- Dashboard: Events and Alerts no longer stop at 300 / 100 rows; editing a draft saves only the fields you changed; a failure no view
+  handles shows in a bar at the bottom; double taps save once; slow older answers are ignored (`dashboard/src/hooks.ts`); phone layout.
+- Left alone: a same-day double show shares one setlist prediction (rare); the tab buttons still take four rows on a phone (the user's call).

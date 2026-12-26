@@ -165,16 +165,33 @@ def month_label(ym: str) -> str:
 
 # ---------- detectors ----------
 
+GONE = ("cancelled", "postponed")  # not happening on the listed date, so not in any "go see this" idea
+
+
+def _runs_since_ok(conn: sqlite3.Connection, run_id: int) -> list[int]:
+    """This run and the failed ones just before it. A run that saved its events and then failed raised no ideas;
+    the next run already knows those events, so their "new" would otherwise be lost."""
+    ids = [run_id]
+    for r in conn.execute("SELECT id, ok FROM runs WHERE id<? AND source="
+                          "(SELECT source FROM runs WHERE id=?) ORDER BY id DESC", (run_id, run_id)):
+        if r["ok"]:
+            break
+        ids.append(r["id"])
+    return ids
+
+
 def detect_new_tours(conn: sqlite3.Connection, run_id: int, today: str) -> list[dict]:
     """New Philly-area dates this run for headliners who had nothing announced here before."""
+    runs = _runs_since_ok(conn, run_id)
     new_ids = {r["event_id"] for r in conn.execute(
-        "SELECT event_id FROM changes WHERE run_id=? AND kind='new'", (run_id,))}
+        f"SELECT event_id FROM changes WHERE run_id IN ({','.join('?' * len(runs))}) AND kind='new'", runs)}
     if not new_ids:
         return []
     by_artist: dict[str, list[dict]] = defaultdict(list)
     for e in upcoming_events(conn, today):
         # schedule releases aren't tours; markets and festivals get their own alert (detect_experiences)
-        if e["id"] in new_ids and e["headliner_id"] and not is_game(e) and not is_experience(e):
+        if (e["id"] in new_ids and e["headliner_id"] and e["status"] not in GONE
+                and not is_game(e) and not is_experience(e)):
             by_artist[e["headliner_id"]].append(e)
 
     alerts = []
@@ -189,30 +206,35 @@ def detect_new_tours(conn: sqlite3.Connection, run_id: int, today: str) -> list[
         if best < config.NEW_TOUR_MIN_SCORE and my_plays < config.ROTATION_MIN_PLAYS:
             continue  # artists in your rotation alert regardless of how big they are
         events.sort(key=lambda e: e["local_date"])
-        head = events[0]
-        presales = _presales_for(conn, [e["id"] for e in events])
-        history = history_facts(head, today)
-        alerts.append({
-            "key": f"new:{artist_id}:{head['local_date']}",
-            "kind": "new_tour",
-            "title": f"{rotation_prefix(my_plays)}{comeback_prefix(history)}{'Added date' if prior else 'New Philly show'}: {head['headliner']}"
-                     f" — {fmt_date(head['local_date'])} at {head['venue_name']}",
-            "score": best + (0 if prior else 10) + comeback_bonus(history),
-            "facts": {
-                "format": "new_tour",
-                "artist": head["headliner"],
-                "already_had_philly_dates": bool(prior),
-                "tour_dates_listed_worldwide": head["tm_upcoming_total"],
-                "shows": [event_facts(e) for e in events],
-                "public_onsale": fmt_utc_local(head["onsale_start"]) if head["onsale_start"] else None,
-                "presales": presales,
-                "history": history,
-                "your_plays": my_plays,
-            },
-            "event_ids": [e["id"] for e in events],
-            "expires_at": et_iso(events[-1]["local_date"], 23, 59),
-        })
+        alerts.append(_new_tour(conn, f"new:{artist_id}:{events[0]['local_date']}", events, bool(prior), today))
     return alerts
+
+
+def _new_tour(conn: sqlite3.Connection, key: str, events: list[dict], prior: bool, today: str) -> dict:
+    """The idea for one artist's new dates (`events`: earliest first)."""
+    head = events[0]
+    my_plays = max(e.get("my_plays") or 0 for e in events)
+    history = history_facts(head, today)
+    return {
+        "key": key,
+        "kind": "new_tour",
+        "title": f"{rotation_prefix(my_plays)}{comeback_prefix(history)}{'Added date' if prior else 'New Philly show'}: {head['headliner']}"
+                 f" — {fmt_date(head['local_date'])} at {head['venue_name']}",
+        "score": max(e["score"] for e in events) + (0 if prior else 10) + comeback_bonus(history),
+        "facts": {
+            "format": "new_tour",
+            "artist": head["headliner"],
+            "already_had_philly_dates": prior,
+            "tour_dates_listed_worldwide": head["tm_upcoming_total"],
+            "shows": [event_facts(e) for e in events],
+            "public_onsale": fmt_utc_local(head["onsale_start"]) if head["onsale_start"] else None,
+            "presales": _presales_for(conn, [e["id"] for e in events]),
+            "history": history,
+            "your_plays": my_plays,
+        },
+        "event_ids": [e["id"] for e in events],
+        "expires_at": et_iso(events[-1]["local_date"], 23, 59),
+    }
 
 
 def _presales_for(conn, event_ids: list[str]) -> list[dict]:
@@ -233,18 +255,18 @@ def detect_sales_soon(conn: sqlite3.Connection, now: datetime, today: str) -> li
     events = {e["id"]: e for e in upcoming_events(conn, today)}
 
     # artist -> {"events": {...}, "windows": {(name, start)}}
-    by_artist: dict[str, dict] = defaultdict(lambda: {"events": {}, "windows": set(), "triggered": False})
+    by_artist: dict[str, dict] = defaultdict(lambda: {"events": {}, "windows": defaultdict(set), "triggered": False})
 
     def add(event_id, name, start):
         e = events.get(event_id)
-        if not e or not start or e["status"] in ("cancelled", "postponed") or _ignored_sale(name):
+        if not e or not start or e["status"] in GONE or _ignored_sale(name):
             return
         opens = parse_utc(start)
         if opens <= now:
             return
         group = by_artist[e["headliner_id"] or e["id"]]
         group["events"][e["id"]] = e
-        group["windows"].add((name, start))
+        group["windows"][(name, start)].add(e["id"])
         if opens <= horizon:
             group["triggered"] = True
 
@@ -277,7 +299,8 @@ def detect_sales_soon(conn: sqlite3.Connection, now: datetime, today: str) -> li
                 "sale_name": first_name,
                 "sale_opens": fmt_utc_local(first_start),
                 "hours_until_open": round((parse_utc(first_start) - now).total_seconds() / 3600),
-                "all_sales": [{"name": n, "opens": fmt_utc_local(st)} for n, st in windows],
+                "all_sales": [{"name": n, "opens": fmt_utc_local(st), **_sale_for(group["windows"][(n, st)], evs)}
+                              for n, st in windows],
                 "shows": [event_facts(e) for e in evs],
                 "history": history,
                 "your_plays": my_plays,
@@ -287,6 +310,14 @@ def detect_sales_soon(conn: sqlite3.Connection, now: datetime, today: str) -> li
             "expires_at": utc_iso(max(st for _, st in windows)),
         })
     return alerts
+
+
+def _sale_for(event_ids: set[str], events: list[dict]) -> dict:
+    """{"for": "Sat, Nov 7"} when a window covers only some of the artist's shows; {} when it covers them all."""
+    if len(event_ids) == len(events):
+        return {}
+    dates = dict.fromkeys(fmt_date(e["local_date"]) for e in events if e["id"] in event_ids)
+    return {"for": " and ".join(dates)}
 
 
 _IGNORED_SALES = [re.compile(p, re.I) for p in config.IGNORED_SALE_PATTERNS]
@@ -354,7 +385,7 @@ def detect_weekend(conn: sqlite3.Connection, today: date) -> list[dict]:
     fri, sun = upcoming_weekend(today)
     picks, per_genre, games = [], defaultdict(int), 0
     for e in upcoming_events(conn, today.isoformat()):  # already sorted by score
-        if not (fri.isoformat() <= e["local_date"] <= sun.isoformat()) or e["status"] == "cancelled":
+        if not (fri.isoformat() <= e["local_date"] <= sun.isoformat()) or e["status"] in GONE:
             continue
         if not (is_music(e) or is_game(e)):  # comedy and markets go in "things to do" (detect_things_to_do)
             continue
@@ -398,7 +429,7 @@ def detect_lane_weekend(conn: sqlite3.Connection, today: date, others: list[dict
         return []
     fri, sun = upcoming_weekend(today)
     lane = [e for e in upcoming_events(conn, today.isoformat())
-            if fri.isoformat() <= e["local_date"] <= sun.isoformat() and e["status"] != "cancelled"
+            if fri.isoformat() <= e["local_date"] <= sun.isoformat() and e["status"] not in GONE
             and not is_game(e) and listening.in_niche(e["genre"], e["subgenre"], None)]
     seen = set()  # one entry per artist: a two-night run would otherwise take two of the slots
     lane = [e for e in ranked(lane) if not (e["headliner"] in seen or seen.add(e["headliner"]))][:config.WEEKEND_TOP_N]
@@ -446,7 +477,7 @@ def detect_stacked_months(conn: sqlite3.Connection, today: date) -> list[dict]:
         # A placeholder label never makes a "stacked" genre (upcoming_events already drops them; belt and braces)
         if (ym in (this_month, next_month) and e["genre"] and e["genre"] not in config.NON_GENRES
                 and e["score"] >= config.STACKED_MONTH_MIN_SCORE):
-            if e["status"] != "cancelled":
+            if e["status"] not in GONE:
                 buckets[(ym, e["genre"])].append(e)
 
     alerts = []
@@ -485,8 +516,9 @@ def detect_status_changes(conn: sqlite3.Connection, run_id: int, today: str) -> 
     """Cancellations, postponements, reschedules and date moves for notable shows."""
     events = {e["id"]: e for e in upcoming_events(conn, today)}
     alerts = []
-    for c in conn.execute(
-            "SELECT * FROM changes WHERE run_id=? AND kind IN ('status','date')", (run_id,)):
+    runs = _runs_since_ok(conn, run_id)
+    for c in conn.execute(f"""SELECT * FROM changes WHERE run_id IN ({','.join('?' * len(runs))})
+                              AND kind IN ('status','date') ORDER BY id""", runs).fetchall():
         e = events.get(c["event_id"])
         # experiences: "check your email for your tickets" doesn't fit a free market, and a series' first date
         # moves on its own; their own alert's facts show the change instead
@@ -519,7 +551,7 @@ def detect_team_week(conn: sqlite3.Connection, today: date) -> list[dict]:
     sunday = monday + timedelta(days=6)
     by_team: dict[str, list[dict]] = defaultdict(list)
     for e in upcoming_events(conn, today.isoformat()):
-        if is_game(e) and e["local_date"] <= sunday.isoformat() and e["status"] != "cancelled":
+        if is_game(e) and e["local_date"] <= sunday.isoformat() and e["status"] not in GONE:
             if not (config.SPORTS_TEAMS.get(e["headliner"]) or {}).get("every_game_big"):  # those get one per game
                 by_team[e["headliner"]].append(e)
     alerts = []
@@ -550,7 +582,7 @@ def detect_big_games(conn: sqlite3.Connection, today: date) -> list[dict]:
     horizon = (today + timedelta(days=config.BIG_GAME_WINDOW_DAYS)).isoformat()
     alerts = []
     for e in upcoming_events(conn, today.isoformat()):
-        if not is_game(e) or e["local_date"] > horizon or e["status"] == "cancelled":
+        if not is_game(e) or e["local_date"] > horizon or e["status"] in GONE:
             continue
         if not is_marquee(e["headliner"], e.get("opponent")):
             continue
@@ -587,7 +619,7 @@ def detect_experiences(conn: sqlite3.Connection, today: date, only_ids=None) -> 
     horizon = (today + timedelta(days=config.EXPERIENCE_ALERT_DAYS)).isoformat()
     alerts = []
     for e in upcoming_events(conn, today.isoformat()):
-        if not is_experience(e) or e["status"] in ("cancelled", "postponed"):
+        if not is_experience(e) or e["status"] in GONE:
             continue
         if only_ids is not None and e["id"] not in only_ids:
             continue
@@ -624,7 +656,7 @@ def detect_things_to_do(conn: sqlite3.Connection, today: date) -> list[dict]:
     fri, sun = upcoming_weekend(today)
     local, comedy, games, concerts = [], [], [], []
     for e in upcoming_events(conn, today.isoformat()):
-        if e["status"] in ("cancelled", "postponed") or not _weekend_overlap(e, fri, sun):
+        if e["status"] in GONE or not _weekend_overlap(e, fri, sun):
             continue
         if is_experience(e):
             if e["score"] >= config.THINGS_TO_DO_MIN_SCORE:
@@ -742,6 +774,45 @@ def save_alerts(conn: sqlite3.Connection, alerts: list[dict]) -> list[int]:
     if refreshed:
         log.info("Refreshed facts on %d existing alerts", refreshed)
     return created
+
+
+# Ideas that tell people to go to a show. A cancelled show must leave them (status_change is the idea about that).
+_GO_KINDS = ("new_tour", "presale_soon", "weekend", "stacked_month", "team_week", "big_game")
+
+
+def retire_cancelled(conn: sqlite3.Connection, detected: list[dict], now: datetime | None = None) -> int:
+    """Live ideas this run did not raise again, with a show that has since been cancelled or postponed. save_alerts
+    only refreshes ideas that are still detected, so these would keep recommending it. New-date ideas are rebuilt
+    from the shows still on; the others no longer hold up without it, so they expire now. Dismissed and posted
+    ideas are left alone. Returns how many ideas changed."""
+    now = now or datetime.now(timezone.utc)
+    keys = {a["key"] for a in detected}
+    today = now.astimezone(TZ).date().isoformat()
+    rows = [r for r in conn.execute(
+        f"""SELECT * FROM alerts a WHERE status != 'dismissed' AND event_ids IS NOT NULL
+            AND kind IN ({','.join('?' * len(_GO_KINDS))}) AND (expires_at IS NULL OR expires_at > ?)
+            AND NOT EXISTS (SELECT 1 FROM posts p WHERE p.alert_id = a.id)""", (*_GO_KINDS, utc_iso(now.isoformat())))
+        if r["key"] not in keys]
+    if not rows:
+        return 0
+    events = {e["id"]: e for e in upcoming_events(conn, today)}
+    changed = 0
+    for old in rows:
+        ids = json.loads(old["event_ids"])
+        if not any(events[i]["status"] in GONE for i in ids if i in events):
+            continue
+        left = sorted((events[i] for i in ids if i in events and events[i]["status"] not in GONE),
+                      key=lambda e: e["local_date"])
+        if old["kind"] == "new_tour" and left:
+            prior = bool(json.loads(old["facts"]).get("already_had_philly_dates"))
+            save_alerts(conn, [_new_tour(conn, old["key"], left, prior, today)])
+        else:
+            conn.execute("UPDATE alerts SET expires_at=? WHERE id=?", (utc_iso(now.isoformat()), old["id"]))
+        changed += 1
+    conn.commit()
+    if changed:
+        log.info("Updated or expired %d ideas with cancelled or postponed shows", changed)
+    return changed
 
 
 def refresh_genres(conn: sqlite3.Connection, today: str) -> int:

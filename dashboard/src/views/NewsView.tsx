@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, STATIC, type NewsArticle, type NewsArtistTag, type NewsHealth, type NewsSource } from '../api'
+import { useLatest } from '../hooks'
 import DiscoverView from './DiscoverView'
 import StoriesList from './StoriesList'
 import ResearchPanel from './ResearchPanel'
@@ -24,10 +25,11 @@ export default function NewsView({ refreshKey }: { refreshKey: number }) {
   const [articles, setArticles] = useState<NewsArticle[] | null>(null)
   const [health, setHealth] = useState<NewsHealth | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const latest = useLatest()
 
   useEffect(() => {
-    if (view === 'articles') api.news(days, mine).then(setArticles).catch((e) => setError(String(e)))
-  }, [days, mine, refreshKey, view])
+    if (view === 'articles') latest(api.news(days, mine), (a) => { setArticles(a); setError(null) }, (e) => setError(String(e)))
+  }, [days, mine, refreshKey, view, latest])
   useEffect(() => {
     api.newsSources().then(setHealth).catch((e) => setError(String(e)))
   }, [refreshKey])
@@ -69,11 +71,11 @@ export default function NewsView({ refreshKey }: { refreshKey: number }) {
                 title="Stories about your watchlist artists, best first">For you</button>
         <button className={view === 'releases' ? 'tab active' : 'tab'} onClick={() => setView('releases')}
                 title="Releases by your watchlist artists that no feed covered, from Deezer and Apple Music (iTunes)">New releases</button>
-        <button className={view === 'discover' ? 'tab active' : 'tab'} onClick={() => setView('discover')}
-                title="Artists you don't follow yet, with why they're here (experimental)">Discover</button>
+        {!STATIC && <button className={view === 'discover' ? 'tab active' : 'tab'} onClick={() => setView('discover')}
+                title="Artists you don't follow yet, with why they're here (experimental)">Discover</button>}
         <button className={view === 'articles' ? 'tab active' : 'tab'} onClick={() => setView('articles')}>All headlines</button>
         {!STATIC && <button className={view === 'research' ? 'tab active' : 'tab'} onClick={() => setView('research')}>Research</button>}
-        {view !== 'discover' && view !== 'research' && <select value={days} onChange={(e) => setDays(+e.target.value)}>
+        {view !== 'discover' && view !== 'research' && <select aria-label="How far back" value={days} onChange={(e) => setDays(+e.target.value)}>
           {[1, 2, 3, 7, 14].map((d) => <option key={d} value={d}>{d === 1 ? 'Last 24 hours' : `Last ${d} days`}</option>)}
         </select>}
       </div>
@@ -81,11 +83,11 @@ export default function NewsView({ refreshKey }: { refreshKey: number }) {
       {view === 'stories' && <StoriesList refreshKey={refreshKey} days={days} origin="news" />}
       {view === 'releases' && <StoriesList refreshKey={refreshKey} days={days} origin="catalog" />}
       {view === 'discover' && <DiscoverView refreshKey={refreshKey} />}
-      {view === 'research' && <ResearchPanel key={refreshKey} />}
+      {view === 'research' && <ResearchPanel refreshKey={refreshKey} />}
       {view === 'articles' && <>
       <div className="toolbar">
-        <input placeholder="Search headlines" value={q} onChange={(e) => setQ(e.target.value)} />
-        <select value={source} onChange={(e) => setSource(e.target.value)}>
+        <input type="search" aria-label="Search headlines" placeholder="Search headlines" value={q} onChange={(e) => setQ(e.target.value)} />
+        <select aria-label="Source" value={source} onChange={(e) => setSource(e.target.value)}>
           <option value="">All sources</option>
           {sources.filter((s) => !s.official).map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
         </select>

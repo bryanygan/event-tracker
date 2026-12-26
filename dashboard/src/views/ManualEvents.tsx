@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, STATIC, type ManualEvent, type ManualEventInput } from '../api'
+import { api, priceRange, STATIC, type ManualEvent, type ManualEventInput } from '../api'
+import { useSaving } from '../hooks'
 
 // Events you add yourself (tracker/manual_events.py): food fests, pop-ups and markets that live on Eventbrite or
 // Instagram, which the tracker can't read. Every fact here is yours; saving one raises its idea right away.
@@ -14,6 +15,7 @@ export default function ManualEvents({ onChange }: { onChange: () => void }) {
   const [editing, setEditing] = useState<number | null>(null)
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
+  const [saving, run] = useSaving()
 
   const load = () => api.manualEvents().then((r) => { setEvents(r.events); setCategories(r.categories) })
   useEffect(() => { load() }, [])
@@ -28,7 +30,7 @@ export default function ManualEvents({ onChange }: { onChange: () => void }) {
     setPrice({ min: free || m.price_min == null ? '' : String(m.price_min), max: m.price_max && m.price_max !== m.price_min ? String(m.price_max) : '' })
   }
   const reset = () => { setForm(EMPTY); setPrice({ min: '', max: '' }); setEditing(null); setError('') }
-  const save = async () => {
+  const save = () => run(async () => {
     const body: ManualEventInput = { ...form,
       price_min: form.free || price.min === '' ? null : Number(price.min),
       price_max: form.free || price.max === '' ? null : Number(price.max) }
@@ -37,7 +39,7 @@ export default function ManualEvents({ onChange }: { onChange: () => void }) {
       else await api.createManualEvent(body)
       reset(); setOpen(false); await load(); onChange()
     } catch (e) { setError(String(e).replace(/^Error: /, '')) }
-  }
+  })
   const remove = async (m: ManualEvent) => {
     if (!confirm(`Remove "${m.name}"? Its idea is dismissed unless you've posted it.`)) return
     await api.deleteManualEvent(m.id); await load(); onChange()
@@ -48,7 +50,7 @@ export default function ManualEvents({ onChange }: { onChange: () => void }) {
       <summary><strong>Your events</strong> <span className="muted small">({events.length}) · add a food fest, pop-up or market
         from a link: you type the facts, nothing is looked up</span></summary>
       {events.length > 0 && (
-        <table className="events">
+        <div className="table-wrap"><table className="events">
           <tbody>
             {events.map((m) => (
               <tr key={m.id}>
@@ -56,13 +58,13 @@ export default function ManualEvents({ onChange }: { onChange: () => void }) {
                 <td>{m.url ? <a href={m.url} target="_blank" rel="noreferrer">{m.name}</a> : m.name}
                   <span className="muted small"> · {m.category}</span></td>
                 <td>{m.venue}</td>
-                <td className="nowrap">{m.price_min === 0 && !m.price_max ? 'Free' : m.price_min != null ? `$${m.price_min}${m.price_max && m.price_max !== m.price_min ? `–${m.price_max}` : ''}` : ''}</td>
+                <td className="nowrap">{m.price_min === 0 && !m.price_max ? 'Free' : priceRange(m.price_min, m.price_max)}</td>
                 <td className="nowrap"><button className="link" onClick={() => startEdit(m)}>Edit</button>{' '}
                   <button className="link" onClick={() => remove(m)}>Remove</button></td>
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
       <div className="manual-form">
         <h3>{editing ? 'Edit event' : 'Add an event'}</h3>
@@ -85,7 +87,7 @@ export default function ManualEvents({ onChange }: { onChange: () => void }) {
           <input value={form.notes ?? ''} onChange={set('notes')} /></label>
         {error && <p className="error-text">{error}</p>}
         <div>
-          <button onClick={save}>{editing ? 'Save changes' : 'Add event'}</button>{' '}
+          <button onClick={save} disabled={saving}>{saving ? 'Saving…' : editing ? 'Save changes' : 'Add event'}</button>{' '}
           {editing && <button className="link" onClick={reset}>Cancel</button>}
         </div>
       </div>

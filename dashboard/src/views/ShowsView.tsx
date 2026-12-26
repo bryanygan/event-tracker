@@ -2,6 +2,7 @@
 // `python -m tracker.archive confirm`, with the bill, roles, split times, venue, your rating and notes in one form.
 import { useEffect, useMemo, useState } from 'react'
 import { api, type ActRole, type ArchiveShow, type BillAct, type ShowDetail } from '../api'
+import { useLatest } from '../hooks'
 
 type Which = 'waiting' | 'confirmed' | 'skipped' | 'all'
 const WHICH: Record<Which, string> = { waiting: 'Waiting on you', confirmed: 'Confirmed', skipped: 'Not shows', all: 'All' }
@@ -14,11 +15,12 @@ export default function ShowsView({ refreshKey, onChange }: { refreshKey: number
   const [open, setOpen] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
+  const latest = useLatest()
   const [message, setMessage] = useState<string | null>(null)
 
   useEffect(() => {
-    api.archiveShows(which).then((s) => { setShows(s); setError(null) }).catch((e) => setError(String(e)))
-  }, [which, refreshKey, reload])
+    latest(api.archiveShows(which), (s) => { setShows(s); setError(null) }, (e) => setError(String(e)))
+  }, [which, refreshKey, reload, latest])
 
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase()
@@ -33,10 +35,10 @@ export default function ShowsView({ refreshKey, onChange }: { refreshKey: number
   return (
     <div>
       <div className="toolbar">
-        <select value={which} onChange={(e) => { setWhich(e.target.value as Which); setOpen(null) }}>
+        <select aria-label="Which nights" value={which} onChange={(e) => { setWhich(e.target.value as Which); setOpen(null) }}>
           {(Object.keys(WHICH) as Which[]).map((w) => <option key={w} value={w}>{WHICH[w]}</option>)}
         </select>
-        <input placeholder="Search artist, venue or date" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" aria-label="Search your shows" placeholder="Search artist, venue or date" value={q} onChange={(e) => setQ(e.target.value)} />
         <span className="muted small">
           {shows ? `${shown.length} night${shown.length === 1 ? '' : 's'}` : 'Loading…'} · from your Photos album.
           Ratings and notes are only ever yours.
@@ -208,17 +210,17 @@ function ShowEditor({ id, next, onClose, onDone }: {
         <tbody>
           {bill.map((a, i) => (
             <tr key={i}>
-              <td><input value={a.artist} placeholder="Artist" onChange={(e) => set(i, { artist: e.target.value })} /></td>
+              <td><input value={a.artist} aria-label="Artist" placeholder="Artist" onChange={(e) => set(i, { artist: e.target.value })} /></td>
               <td>
-                <select value={a.role} onChange={(e) => set(i, { role: e.target.value as ActRole })}>
+                <select aria-label="Role" value={a.role} onChange={(e) => set(i, { role: e.target.value as ActRole })}>
                   {d.roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
                 </select>
               </td>
-              <td><input type="time" value={a.starts} onChange={(e) => set(i, { starts: e.target.value })} /></td>
+              <td><input type="time" aria-label="Clips from" value={a.starts} onChange={(e) => set(i, { starts: e.target.value })} /></td>
               <td className="nowrap">
-                <button className="copy" disabled={i === 0} onClick={() => move(i, -1)} title="up">↑</button>
-                <button className="copy" disabled={i === bill.length - 1} onClick={() => move(i, 1)} title="down">↓</button>
-                <button className="copy" onClick={() => setBill((b) => b.filter((_, j) => j !== i))} title="remove">✕</button>
+                <button className="copy" disabled={i === 0} onClick={() => move(i, -1)} title="up" aria-label={`Move ${a.artist || 'act'} up`}>↑</button>
+                <button className="copy" disabled={i === bill.length - 1} onClick={() => move(i, 1)} title="down" aria-label={`Move ${a.artist || 'act'} down`}>↓</button>
+                <button className="copy" onClick={() => setBill((b) => b.filter((_, j) => j !== i))} title="remove" aria-label={`Remove ${a.artist || 'act'}`}>✕</button>
               </td>
             </tr>
           ))}

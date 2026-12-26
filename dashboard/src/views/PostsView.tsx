@@ -3,6 +3,7 @@ import {
   api, COUNT_METRICS, STATIC, VIDEO_STYLES,
   type Analytics, type Checkpoint, type Metrics, type MetricsInput, type Post, type PostInput, type VideoStyle,
 } from '../api'
+import { useSaving } from '../hooks'
 import { fmtWhen } from '../App'
 
 // Alert formats (facts.format) plus "other" for videos that didn't come from an alert.
@@ -176,10 +177,12 @@ export function PostForm({ alertId, draftId, hook = '', onDone, onCancel }: {
   const fromAlert = alertId !== undefined
   const [f, setF] = useState({ posted_at: localNow(), url: '', title: '', format: 'other', video_style: '', length: '', hook, notes: '', series: '' })
   const [error, setError] = useState<string | null>(null)
+  const [saving, run] = useSaving()
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
 
-  const save = async () => {
+  const save = () => run(async () => {
     setError(null)
+    if (!f.posted_at) { setError('Add when you posted it.'); return }
     const body: PostInput = {
       alert_id: alertId, draft_id: draftId, posted_at: toUtc(f.posted_at),
       url: f.url.trim() || undefined, hook: f.hook.trim() || undefined, notes: f.notes.trim() || undefined,
@@ -193,7 +196,7 @@ export function PostForm({ alertId, draftId, hook = '', onDone, onCancel }: {
     } catch (e) {
       setError(String(e))
     }
-  }
+  })
 
   return (
     <div className="post-form">
@@ -221,7 +224,7 @@ export function PostForm({ alertId, draftId, hook = '', onDone, onCancel }: {
       <label className="wide">Notes<input placeholder="optional" value={f.notes} onChange={set('notes')} /></label>
       {error && <div className="warn">{error}</div>}
       <div className="actions-inline">
-        <button onClick={save}>Save</button>
+        <button onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
         <button className="ghost" onClick={onCancel}>Cancel</button>
       </div>
     </div>
@@ -232,10 +235,12 @@ function MetricsForm({ postId, onDone, onCancel }: { postId: number; onDone: () 
   const fields = [...COUNT_METRICS, 'avg_watch_seconds', 'completion_rate'] as const
   const [observed, setObserved] = useState(localNow())
   const [vals, setVals] = useState<Record<string, string>>({})
+  const [saving, run] = useSaving()
   const [error, setError] = useState<string | null>(null)
 
-  const save = async () => {
+  const save = () => run(async () => {
     setError(null)
+    if (!observed) { setError('Add when you read these numbers.'); return }
     const body: MetricsInput = { observed_at: toUtc(observed) }
     for (const k of fields) {
       const v = num(vals[k] ?? '')
@@ -247,7 +252,7 @@ function MetricsForm({ postId, onDone, onCancel }: { postId: number; onDone: () 
     } catch (e) {
       setError(String(e))
     }
-  }
+  })
 
   return (
     <div className="post-form">
@@ -263,7 +268,7 @@ function MetricsForm({ postId, onDone, onCancel }: { postId: number; onDone: () 
       <p className="muted small">Leave blank anything TikTok doesn’t show you. Blank means unknown, not zero.</p>
       {error && <div className="warn">{error}</div>}
       <div className="actions-inline">
-        <button onClick={save}>Save numbers</button>
+        <button onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save numbers'}</button>
         <button className="ghost" onClick={onCancel}>Cancel</button>
       </div>
     </div>

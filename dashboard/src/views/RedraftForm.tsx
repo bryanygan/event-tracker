@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, type Alert, type DraftCandidate, type Draft, type RedraftRequest, type ShowFacts } from '../api'
 
 // Ideas with a list of shows you can add to or leave out (tracker/redraft.py LIST_FORMATS)
@@ -21,12 +21,14 @@ export function RedraftForm({ alert, previous, busy, templated, onSubmit, onCanc
   const [results, setResults] = useState<DraftCandidate[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const started = useRef(false) // the page reloads its data now and then: that mustn't undo what you picked since
   useEffect(() => {
     if (!listIdea) return
     api.candidates(alert.id).then((cands) => {
       setSuggested(cands)
       // shows you added last time and that are still listed start out added again
-      setAdd(cands.filter((c) => previous?.add?.includes(c.id)))
+      if (!started.current) setAdd(cands.filter((c) => previous?.add?.includes(c.id)))
+      started.current = true
     }).catch(() => setSuggested([]))
   }, [alert.id, listIdea, previous])
 
@@ -34,8 +36,10 @@ export function RedraftForm({ alert, previous, busy, templated, onSubmit, onCanc
     if (!q.trim()) { setResults(null); return }
     try { setResults(await api.candidates(alert.id, q.trim())) } catch (e) { setError(String(e)) }
   }
-  const toggleAdd = (c: DraftCandidate) =>
+  const toggleAdd = (c: DraftCandidate) => {
+    started.current = true
     setAdd(add.some((a) => a.id === c.id) ? add.filter((a) => a.id !== c.id) : [...add, c])
+  }
   const kept = shows.length - drop.length + add.length
   const empty = !note.trim() && !drop.length && !add.length
   const submit = async () => {
@@ -100,7 +104,7 @@ export function RedraftForm({ alert, previous, busy, templated, onSubmit, onCanc
                   <ul className="cands">{suggested.map(candidateRow)}</ul>
                 </>}
             <div className="redraft-search">
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search any upcoming show"
+              <input aria-label="Search shows" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search any upcoming show"
                 onKeyDown={(e) => { if (e.key === 'Enter') search() }} />
               <button className="ghost" onClick={search}>Search</button>
             </div>

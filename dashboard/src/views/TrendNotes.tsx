@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, STATIC, TREND_CONFIDENCE, TREND_KINDS, TREND_SCOPES, type TrendMatch, type TrendNote } from '../api'
 import { fmtWhen } from '../App'
+import { useSaving } from '../hooks'
 
 // Recomputed here so a snapshot exported days ago still shows which notes have run out.
 const isExpired = (n: { expires_at: string }) => new Date(n.expires_at) <= new Date()
@@ -73,9 +74,10 @@ function TrendForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => v
   const [confidence, setConfidence] = useState<TrendNote['confidence']>('medium')
   const [sourceUrl, setSourceUrl] = useState('')
   const [days, setDays] = useState('7')
+  const [saving, run] = useSaving()
   const [error, setError] = useState<string | null>(null)
 
-  const save = async () => {
+  const save = () => run(async () => {
     setError(null)
     const now = new Date()
     const d = Number(days)
@@ -91,7 +93,7 @@ function TrendForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => v
     } catch (e) {
       setError(String((e as Error).message))
     }
-  }
+  })
 
   return (
     <form className="trend-form" onSubmit={(e) => { e.preventDefault(); save() }}>
@@ -116,7 +118,7 @@ function TrendForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => v
       </div>
       <input type="url" maxLength={500} placeholder="Source link (optional)" value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} />
       <div className="actions-inline">
-        <button type="submit">Save note</button>
+        <button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save note'}</button>
         <button type="button" className="ghost" onClick={onCancel}>Cancel</button>
       </div>
       {error && <p className="warn small">{error}</p>}

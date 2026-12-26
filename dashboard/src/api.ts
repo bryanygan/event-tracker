@@ -515,7 +515,7 @@ export type ClipCard = {
           status: 'suggested' | 'confirmed' | 'rejected'; provider: string; relation: SongRelation | null } | null
   setlist: string[]
   state: 'saved' | 'skipped' | 'posted' | null
-  saved: { start_ms: number; end_ms: number; overlay: string | null; description: string | null } | null
+  saved: { id: number; start_ms: number; end_ms: number; overlay: string | null; description: string | null } | null
   overlays: ClipLine[]; descriptions: string[]; hashtags: string[]
   // TikToks this was. exact: found in the video itself (start/end: the part posted, null = all). Otherwise a guess from
   // artist, date and length (My edits only): sure = probably, else might
@@ -528,10 +528,13 @@ export type Research = {
 }
 export type PicksView = 'today' | 'saved' | 'edits'
 export type Picks = { day: string; view: PicksView; batch: number | null; cards: ClipCard[]; note: string | null; more?: boolean }
-export type ClipActionKind = 'viewed' | 'saved' | 'skipped' | 'posted'
+export type FeedView = 'all' | 'edits' | 'saved'
+export type Feed = { view: FeedView; ids: number[]; seen: number }
+export type ClipActionKind = 'viewed' | 'swiped' | 'saved' | 'skipped' | 'posted'
 export type ClipActionBody = { action: ClipActionKind; start_ms?: number; end_ms?: number; overlay?: string
   description?: string; post_url?: string; request_key?: string }
-export type ClipActionRow = { id: number; moment_id: number; action: string; undone_at: string | null }
+export type ClipActionRow = { id: number; moment_id: number; action: string; undone_at: string | null
+  state: ClipCard['state']; saved: ClipCard['saved'] }  // where the clip stands now
 export type ClipExport = { export_id: number; url: string; bytes: number; seconds: number }
 export type ExportJob = { id: string; state: 'waiting' | 'cutting' | 'done' | 'failed'; progress: number; elapsed: number
   result: ClipExport | null; error: string | null; notes: string[] }
@@ -540,13 +543,21 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...init })
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
-    throw new Error(body.detail ?? `${res.status} ${res.statusText}`)
+    // a rejected field comes as a list: [{loc: ['body', 'price_min'], msg: 'Input should be a valid number'}]
+    const detail = Array.isArray(body.detail)
+      ? body.detail.map((d: { loc?: unknown[]; msg?: string }) => [d.loc?.at(-1), d.msg].filter(Boolean).join(': ')).join('; ')
+      : body.detail
+    throw new Error(detail || `${res.status} ${res.statusText}`)
   }
   return res.json()
 }
 
 // Static mode (`npm run build:static`): the Cloudflare Pages snapshot. No server; data comes from
 // JSON files the PC exports after each run (tracker/publish.py), and nothing can be changed.
+export const fmtPrice = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`
+export const priceRange = (min?: number | null, max?: number | null) =>
+  min == null ? '' : fmtPrice(min) + (max && max !== min ? `–${fmtPrice(max).slice(1)}` : '')
+
 export const STATIC = import.meta.env.VITE_STATIC === '1'
 
 const snapshots: Record<string, Promise<unknown>> = {}
@@ -581,10 +592,13 @@ const staticApi = {
   setlistDraft: readOnly,
   posters: (_id: number) => Promise.resolve<Poster[]>([]), // posters stay off snapshots (they're the venues')
   updateDraft: readOnly,
-  events: ({ q = '', genre = '', days = 60 }: { q?: string; genre?: string; kind?: EventKind; days?: number }) =>
+  events: ({ q = '', genre = '', kind = '', days = 60 }: { q?: string; genre?: string; kind?: EventKind; days?: number }) =>
     snapshot<EventRow[]>('events').then((all) => {
       const end = new Date(Date.now() + days * 864e5).toISOString().slice(0, 10)
-      return all.filter((e) => (!genre || e.genre === genre) &&
+      const ofKind = (e: EventRow) => !kind || (kind === 'music' ? !e.segment || e.segment === 'Music'  // as scoring.py
+        : kind === 'sports' ? e.segment === 'Sports' : kind === 'local' ? e.segment === 'Experience'
+        : e.segment === 'Arts & Theatre' && e.genre === 'Comedy')
+      return all.filter((e) => (!genre || e.genre === genre) && ofKind(e) &&
         (q.trim() ? matchesSearch(e, q) : e.local_date <= end))
     }),
   manualEvents: () => Promise.resolve({ events: [] as ManualEvent[], categories: [] as string[] }),
@@ -638,6 +652,8 @@ const staticApi = {
   unskipShow: readOnly,
   picks: (_view: PicksView = 'today', _after?: number) => Promise.resolve<Picks>({ day: '', view: 'today', batch: null, cards: [], note: null }),
   morePicks: readOnly,
+  feed: (view: FeedView) => Promise.resolve<Feed>({ view, ids: [], seen: 0 }),
+  feedCards: async (_ids: number[], _view: FeedView): Promise<ClipCard[]> => [],
   exportClip: readOnly,
   clipAction: readOnly,
   undoClipAction: readOnly,
@@ -742,6 +758,8 @@ const liveApi = {
   research: (id?: number) => req<Research>(id ? `/api/research?alert_id=${id}` : '/api/research'),
   picks: (view: PicksView = 'today', after?: number) =>
     req<Picks>(`/api/archive/picks?view=${view}${after ? `&after=${after}` : ''}`),
+  feed: (view: FeedView) => req<Feed>(`/api/archive/feed?view=${view}`),
+  feedCards: (ids: number[], view: FeedView) => req<ClipCard[]>(`/api/archive/feed/cards?ids=${ids.join(',')}&view=${view}`),
   morePicks: () => req<Picks>('/api/archive/picks/next', { method: 'POST' }),
   exportClip: (momentId: number, start_ms: number, end_ms: number) =>
     req<ClipExport>(`/api/archive/moments/${momentId}/export`, { method: 'POST', body: JSON.stringify({ start_ms, end_ms }) }),

@@ -178,6 +178,7 @@ def test_save_skip_post_and_undo_are_separate(conn, videos):
     assert clips.act(conn, a, "saved", start_ms=1000, end_ms=5000, request_key="k1")["id"] == saved["id"]  # retap
     s = clips.picks(conn, DAY, view="saved")["cards"]
     assert [c["moment_id"] for c in s] == [a] and s[0]["saved"]["overlay"] == "mine" and s[0]["state"] == "saved"
+    assert s[0]["overlays"][-1] == {"key": "saved", "text": "mine", "why": "the line you saved"}  # rewritten since: kept
     skip = clips.act(conn, b, "skipped")
     assert b not in {r["id"] for r in clips._eligible(conn, DAY)}
     clips.undo(conn, skip["id"])
@@ -344,3 +345,125 @@ def test_my_edits_are_your_own_cuts_opened_whole_and_stay_after_posting(conn, vi
     monkeypatch.setattr(config, "ARCHIVE_EXPORT_MAX_SECONDS", 5)
     [long] = clips.edits(conn)["cards"]
     assert (long["start_ms"], long["end_ms"]) == (2000, 8000)
+
+
+def uuids(conn, ids):
+    return [conn.execute("SELECT r.uuid FROM moments m JOIN renditions r ON r.id=m.rendition_id WHERE m.id=?",
+                         (i,)).fetchone()[0] for i in ids]
+
+
+def test_the_feed_sends_swiped_clips_to_the_back_and_new_imports_to_the_front(conn, videos):
+    setup_night(conn, videos)
+    out = clips.feed(conn)
+    assert sorted(uuids(conn, out["ids"])) == ["other", "trim"] and out["seen"] == 0  # one per recording, trims included
+    first, second = out["ids"]
+
+    swipe = clips.act(conn, first, "swiped", request_key="s1")
+    assert clips.feed(conn)["seen"] == 1 and uuids(conn, clips.feed(conn)["ids"])[0] == uuids(conn, [second])[0]
+    clips.undo(conn, swipe["id"])  # reconsidered: its old place again
+    assert clips.feed(conn) == out
+
+    # all swiped: the one swiped longest ago comes round first
+    for m in (first, second):  # within the same second
+        clips.act(conn, m, "swiped")
+    again = clips.feed(conn)
+    assert again["seen"] == 2
+    groups = [{"orig": "trim"}.get(u, u) for u in uuids(conn, again["ids"])]
+    assert groups == uuids(conn, [first, second])
+
+    # a later batch's video joins by itself, ahead of what you've already passed
+    archive.ingest(conn, [item("orig", "2024-05-01T21:30:00-04:00", 75), item("trim", "2024-05-01T21:30:01-04:00", 12, favorite=True),
+                          item("other", "2024-05-01T22:10:00-04:00", 9), item("new", "2024-05-01T22:40:00-04:00", 6)])
+    clips.add(conn, "new", videos["edit"])
+    assert uuids(conn, clips.feed(conn)["ids"])[0] == "new"
+
+
+def test_the_feed_leaves_out_skipped_and_posted_recordings_and_filters(conn, videos):
+    setup_night(conn, videos)
+    ids = dict(zip(uuids(conn, clips.feed(conn)["ids"]), clips.feed(conn)["ids"]))
+    skip = clips.act(conn, ids["trim"], "skipped")
+    assert uuids(conn, clips.feed(conn)["ids"]) == ["other"]  # its longer original doesn't pop up instead
+    clips.undo(conn, skip["id"])
+    clips.act(conn, ids["other"], "posted")
+    assert uuids(conn, clips.feed(conn)["ids"]) == ["trim"]
+
+    assert uuids(conn, clips.feed(conn, "edits")["ids"]) == ["trim"]
+    clips.act(conn, ids["trim"], "swiped")
+    assert clips.feed(conn, "edits")["seen"] == 1  # swiped in one list counts in the other
+    assert clips.feed(conn, "saved")["ids"] == []
+    row = clips.act(conn, ids["trim"], "saved", start_ms=0, end_ms=5000)
+    assert clips.feed(conn, "saved")["ids"] == [ids["trim"]]
+    [card] = clips.feed_cards(conn, [ids["trim"], 9999])
+    assert card["saved"]["id"] == row["id"] and card["state"] == "saved"
+
+
+def test_the_feed_spreads_nights_and_artists_apart():
+    rows = [{"id": i, "keys": {k}} for i, k in enumerate("aaabbc")]
+    assert [r["id"] for r in clips._spread(rows, 1)] == [0, 3, 1, 4, 2, 5]
+    assert [r["id"] for r in clips._spread(rows[:3], 4)] == [0, 1, 2]  # nothing else to show: best first
+
+
+def test_the_feed_api(conn, videos):
+    setup_night(conn, videos)
+    api.app.dependency_overrides[api.get_db] = lambda: conn
+    try:
+        client = TestClient(api.app)
+        ids = client.get("/api/archive/feed").json()["ids"]
+        got = client.get("/api/archive/feed/cards", params={"ids": ",".join(map(str, ids))}).json()
+        assert [c["moment_id"] for c in got] == ids
+        assert client.get("/api/archive/feed?view=nope").status_code == 400
+        assert client.get("/api/archive/feed/cards?ids=1&view=nope").status_code == 400
+        assert client.get("/api/archive/feed/cards?ids=1,x").status_code == 400
+        assert client.get("/api/archive/feed/cards", params={"ids": ",".join(["1"] * 21)}).status_code == 400
+    finally:
+        api.app.dependency_overrides.clear()
+
+
+def test_a_newer_analysis_keeps_what_you_decided(conn, videos):
+    setup_night(conn, videos)
+    ids = dict(zip(uuids(conn, clips.feed(conn)["ids"]), clips.feed(conn)["ids"]))
+    clips.act(conn, ids["other"], "posted")
+    clips.act(conn, ids["trim"], "swiped")
+    for uuid in ("other", "trim"):
+        r = conn.execute("SELECT id, fingerprint FROM renditions WHERE uuid=?", (uuid,)).fetchone()
+        conn.execute("""INSERT INTO moments (rendition_id, fingerprint, origin, start_ms, end_ms, reason, evidence, tags,
+                        uses, quality, issues, created_at) VALUES (?,?,'gemini',1000,6000,'r','e','[]','[]','{}','[]','x')""",
+                     (r["id"], r["fingerprint"]))
+    out = clips.feed(conn)
+    assert uuids(conn, out["ids"]) == ["trim"] and out["seen"] == 1  # still posted; still passed
+
+
+def test_a_clip_shows_your_last_decision_and_undo_goes_back_one(conn, videos):
+    setup_night(conn, videos)
+    m = clips.feed(conn)["ids"][0]
+    saved = lambda: clips.feed(conn, "saved")["ids"]  # noqa: E731
+    first = clips.act(conn, m, "saved", start_ms=0, end_ms=5000)
+    again = clips.act(conn, m, "saved", start_ms=0, end_ms=4000)
+    assert again["state"] == "saved" and again["saved"]["id"] == again["id"]
+    assert clips.undo(conn, first["id"])["state"] == "saved"  # an outdated undo says it's still saved
+
+    skip = clips.act(conn, m, "skipped")
+    twice = clips.act(conn, m, "skipped")  # a double tap
+    assert twice["state"] == "skipped" and saved() == []
+    assert clips.undo(conn, twice["id"])["state"] == "saved" and saved() == [m]
+    assert conn.execute("SELECT undone_at FROM clip_actions WHERE id=?", (skip["id"],)).fetchone()[0]
+
+    # a skip that ran out doesn't hide a clip from Saved
+    old = clips.act(conn, m, "skipped")
+    conn.execute("UPDATE clip_actions SET created_at='2020-01-01T00:00:00+00:00' WHERE id=?", (old["id"],))
+    assert saved() == [m] and clips._card(conn, m)["state"] == "saved"
+
+    clips.act(conn, m, "posted")
+    assert saved() == []
+    assert clips.act(conn, m, "saved", start_ms=0, end_ms=4000)["state"] == "saved" and saved() == [m]  # to post again
+
+
+def test_skipping_any_moment_hides_the_cut_from_my_edits(conn, videos):
+    setup_night(conn, videos)
+    r = conn.execute("SELECT id, fingerprint FROM renditions WHERE uuid='trim'").fetchone()
+    both = [conn.execute("""INSERT INTO moments (rendition_id, fingerprint, origin, start_ms, end_ms, reason, evidence, tags,
+                            uses, quality, issues, created_at) VALUES (?,?,'gemini',?,?,'r','e','[]','[]','{}','[]','x')""",
+                         (r["id"], r["fingerprint"], s, s + 4000)).lastrowid for s in (0, 5000)]
+    [shown] = clips.feed(conn, "edits")["ids"]
+    clips.act(conn, next(m for m in both if m != shown), "skipped")
+    assert clips.feed(conn, "edits")["ids"] == []

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, STATIC, type Calendar, type CalendarDay, type CalendarItem } from '../api'
+import { useLatest } from '../hooks'
 import { fmtWhen } from '../App'
 import { KIND_LABEL } from './AlertsView'
 
@@ -82,17 +83,20 @@ export default function CalendarView({ refreshKey, onChange }: { refreshKey: num
   const [start, setStart] = useState<string | undefined>(undefined)
   const [cal, setCal] = useState<Calendar | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const load = () => api.calendar(start).then(setCal).catch((e) => setError(String(e)))
+  const latest = useLatest()
+  const load = () => latest(api.calendar(start), (c) => { setCal(c); setError(null) }, (e) => setError(String(e)))
   useEffect(() => { load() }, [refreshKey, start]) // eslint-disable-line react-hooks/exhaustive-deps
   const changed = () => { load(); onChange() }
 
-  if (error) return <p className="error-text">{error}</p>
+  const problem = error && <p role="alert" className="error-text">{error} <button onClick={load}>Retry</button></p>
+  if (problem && !cal) return problem
   if (!cal) return <p className="muted">Loading…</p>
   const known = cal.series.map((s) => s.name)
   const weeks = [cal.days.slice(0, 7), cal.days.slice(7, 14)].filter((w) => w.length)
 
   return (
     <>
+      {problem}
       <div className="toolbar">
         <button className="ghost" onClick={() => setStart(shiftDays(cal.start, -7))}>← Earlier</button>
         <button className="ghost" onClick={() => setStart(undefined)}>This week</button>
@@ -180,7 +184,7 @@ function Day({ day, cal, known, onChange }: { day: CalendarDay; cal: Calendar; k
       ))}
       {empty && <div className="muted small">{day.past ? '–' : 'Nothing planned'}</div>}
       {!STATIC && !day.past && cal.unplanned.length > 0 && (
-        <select className="cal-add" value={adding} onChange={(e) => {
+        <select className="cal-add" aria-label="Add an idea to this day" value={adding} onChange={(e) => {
           setAdding(e.target.value)
           const item = cal.unplanned.find((u) => String(u.alert_id) === e.target.value)
           if (item) planHere(item.alert_id, item.post_by)

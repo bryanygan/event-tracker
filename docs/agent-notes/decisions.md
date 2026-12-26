@@ -488,3 +488,20 @@ Deezer carries on alone if Last.fm lapses, and Discover says which source didn't
 
 Free alternatives that weren't good enough: ListenBrainz similar artists (nothing for 7 of the top 25, the rest mostly superstars)
 and MusicBrainz tags (two of four niche tags unknown).
+
+## Full-screen feed (2026-12-26; `clips.feed`, `ScrollFeed.tsx`)
+
+- **Swiped past = back of the line, never gone** (the user's choice). Stored as a `swiped` row in `clip_actions`; the feed is unswiped
+  clips best first, then swiped ones, longest ago first. **Reconsider** (the user's idea) moves on without a row, and undoes one if you
+  had already passed the clip. Going back up isn't passing. Saved keeps its own order.
+- One entry per recording, trims included; when it comes round again it shows the moment swiped past least. Skipping or posting one
+  moment takes the whole recording out of the feed (Today still skips by moment).
+- The order is sent once as ids and the cards come a few at a time, so swiping can't shuffle what's ahead. No daily batch, nothing
+  precomputed: new imports appear the next time the feed opens.
+- A clip's state is your last decision about it (saved, skipped, posted), worked out in one place (`clips._state`) and sent back with
+  every action and undo, so the screen never guesses. A skip counts for a week. Decisions are looked up by video, not moment: a
+  newer analysis replaces the moments.
+- Passing counts only when the clip had loaded and the scroll came to rest; every clip between counts on a quick flick. Swipes are sent
+  one after another, because their order is the order they come round again.
+- Three `<video>` elements are reused, not one per clip: iPhone allows sound only on an element you tapped, so the sound tap unlocks
+  all three.

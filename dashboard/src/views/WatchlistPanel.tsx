@@ -70,14 +70,14 @@ export default function WatchlistPanel({ refreshKey }: { refreshKey: number }) {
           {error && <div className="banner error">{error}</div>}
           <form className="toolbar" onSubmit={add}>
             <input placeholder="Add an artist" value={name} onChange={(e) => setName(e.target.value)} />
-            <select value={newTier} onChange={(e) => setNewTier(e.target.value as WatchTier)}>
+            <select aria-label="Tier for the new artist" value={newTier} onChange={(e) => setNewTier(e.target.value as WatchTier)}>
               {TIERS.filter((t) => t !== 'dropped').map((t) => <option key={t} value={t} title={TIER_HELP[t]}>{t}</option>)}
             </select>
             <button type="submit" disabled={!name.trim()}>Add</button>
           </form>
           <div className="toolbar">
             <input placeholder="Search the watchlist" value={q} onChange={(e) => { setQ(e.target.value); setShown(PAGE) }} />
-            <select value={tier} onChange={(e) => { setTier(e.target.value as WatchTier | ''); setShown(PAGE) }}>
+            <select aria-label="Tier" value={tier} onChange={(e) => { setTier(e.target.value as WatchTier | ''); setShown(PAGE) }}>
               <option value="">All tiers</option>
               {TIERS.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
@@ -99,7 +99,7 @@ export default function WatchlistPanel({ refreshKey }: { refreshKey: number }) {
                       {r.ambiguous_name && <span className="muted small" title="MusicBrainz lists several artists with this name, so a mention only in a summary doesn't count"> · shared name</span>}
                     </td>
                     <td>
-                      <select value={r.tier} title={TIER_HELP[r.tier]} onChange={(e) => save(r, { tier: e.target.value as WatchTier })}>
+                      <select aria-label={`Tier for ${r.name}`} value={r.tier} title={TIER_HELP[r.tier]} onChange={(e) => save(r, { tier: e.target.value as WatchTier })}>
                         {TIERS.map((t) => <option key={t} value={t}>{t}</option>)}
                       </select>
                     </td>
@@ -114,7 +114,7 @@ export default function WatchlistPanel({ refreshKey }: { refreshKey: number }) {
                              }} />
                     </td>
                     <td>
-                      <select value={r.common_word_override == null ? 'auto' : r.common_word_override ? 'yes' : 'no'}
+                      <select aria-label={`Is ${r.name} a common word`} value={r.common_word_override == null ? 'auto' : r.common_word_override ? 'yes' : 'no'}
                               onChange={(e) => save(r, { common_word_override: e.target.value === 'auto' ? null : e.target.value === 'yes' })}>
                         <option value="auto">auto ({r.common_word_auto ? 'yes' : 'no'})</option>
                         <option value="yes">yes</option>

@@ -224,12 +224,14 @@ def run(from_cache: bool = False, make_drafts: bool = True, conn=None, midday: b
 
         alerts = detectors.run_all(conn, run_id)
         new_alert_ids = detectors.save_alerts(conn, alerts)
+        detectors.retire_cancelled(conn, alerts)
         log.info("Recaps: %d old untouched ones removed", recaps.prune(conn))
         detectors.refresh_genres(conn, datetime.now(detectors.TZ).date().isoformat())
         log.info("Detectors raised %d alerts, %d new", len(alerts), len(new_alert_ids))
         store.finish_run(conn, run_id, fetched=len(events), api_calls=calls, ok=True)
     except Exception as exc:
         log.exception("Run failed")
+        conn.rollback()  # finish_run commits: a half-written pull mustn't be saved with it
         store.finish_run(conn, run_id, fetched=0, api_calls=calls, ok=False, error=str(exc))
         raise
 
