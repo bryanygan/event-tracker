@@ -616,3 +616,8 @@ Newest session at the bottom. Keep entries short: what was done, what was found,
 - The PC is short of space and Gemini's price doubles on 2027-01-01. Playbook's free plan was considered (100 GB or 300 files, 10 GB per
   download session) and skipped: iCloud already has every video. All 598 waiting ones are marked as in iCloud.
 - Trial: 5 videos, 11 cents, 2.3 GB, about 30 minutes; one fetched back with the same checksum and cut in 11 s. Merged to `main`.
+
+## 2026-12-28 — Small-copy batches finished
+
+- All 598 waiting videos are imported: 594 set aside, one fetched back in full, three kept whole because Gemini gave no usable answer
+  (four or five tries each; times past the end of a 15.6 s video each time). Total Gemini spend $33.30.

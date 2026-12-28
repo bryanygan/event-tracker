@@ -1,11 +1,14 @@
-# Status (as of 2026-12-26)
+# Status (as of 2026-12-28)
 
-## In progress: small-copy batches (2026-12-26)
+## Footage: every waiting video processed (2026-12-28)
 
-On `main`: `scripts/mac/batch.sh --light 60` imports, runs songs + Gemini, then deletes the PC's full-quality file
-(`clips.set_aside`); the preview stays, so cards work. Saving a clip from one puts it on a list; `batch.sh --fetch` brings those back
-from iCloud (`--fetch all` once there's storage). Aim: the last 598 videos before Gemini's price doubles on 2027-01-01. Merged
-2026-12-26 after a 5-video trial and a trial fetch (same file back, full-quality cut saved). The user runs the rest from Terminal.
+The last 598 videos went through as small copies (`scripts/mac/batch.sh --light`): songs and Gemini run, then the PC's full-quality file
+is deleted (`clips.set_aside`) and the preview stays, so cards work. 594 are set aside. **iCloud holds the only full copy of those: don't
+delete them from Photos** until storage is added and `batch.sh --fetch all` has brought them back. Saving a clip from one puts it on a
+list; plain `batch.sh --fetch` brings back just those. Spent $33.30 of $40.
+
+Three near-identical 15.6 s clips (renditions 1947 to 1949) have no Gemini answer: it keeps giving times past the end (about 1:20 to 1:35),
+though the files are fine. Their full files stay on the PC. Don't keep retrying; each try costs money.
 
 ## Merged and on the PC (2026-12-26)
 
@@ -30,7 +33,7 @@ and eligible recordings for the editor. Run the usual news job to populate feeds
 
 The five-batch chain (11 to 15) ended 2026-12-23: 498 videos added, none failed. Gemini refused calls near the end of batch 15
 (Google's monthly spend cap, since raised); the 21 videos and all 98 moments' clip lines were redone 2026-12-24. Spent $25.76 of $40.
-598 videos (53 GB) are left and the PC has about 17 GB free, so the rest waits for storage or goes in small batches.
+The other 598 were done as small copies by 2026-12-28 (top of this file).
 
 ## What the user wants
 
